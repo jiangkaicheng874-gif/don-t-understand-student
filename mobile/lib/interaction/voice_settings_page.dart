@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/api_client.dart';
+import '../theme/app_theme.dart';
+import '../widgets/common.dart';
 import 'voice.dart';
 
 class VoiceSettingsPage extends StatefulWidget {
@@ -97,127 +99,215 @@ class _VoiceSettingsPageState extends State<VoiceSettingsPage> {
             v['locale'] == _locale &&
             (_gender == '全部' || v['gender'] == _gender))
         .toList();
+    final current =
+        catalog.where((item) => item['id'] == _voice.voice).firstOrNull;
+    final selected =
+        options.any((item) => item['id'] == _voice.voice) ? _voice.voice : null;
+    final loading = _playback.state == PlaybackState.loading;
     return Scaffold(
       appBar: AppBar(title: const Text('声音设置'), actions: [
         TextButton(
-            onPressed: !_ready || _saving ? null : _save,
-            child: const Text('保存')),
+          onPressed: !_ready || _saving ? null : _save,
+          child: Text(_saving ? '保存中…' : '保存'),
+        ),
+        const SizedBox(width: AppSpace.sm),
       ]),
       body: SafeArea(
-          child: Center(
-              child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          Text(
-              '小知音色 · ${catalog.where((item) => item['id'] == _voice.voice).firstOrNull?['name'] ?? _voice.voice}'),
-          if (_catalogError != null)
-            Row(children: [
-              Expanded(child: Text(_catalogError!)),
-              TextButton(onPressed: _loadCatalog, child: const Text('重试')),
-            ])
-          else if (_catalog == null)
-            const LinearProgressIndicator(),
-          Row(children: [
-            Expanded(
-                child: DropdownButton<String>(
+        child: AppContent(
+          width: AppLayout.form,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpace.page, AppSpace.md, AppSpace.page, AppSpace.major),
+            children: [
+              const Text('小知的声音', style: AppText.title),
+              const SizedBox(height: AppSpace.sm),
+              Text('当前音色 · ${current?['name'] ?? _voice.voice}',
+                  style: AppText.footnote),
+              const SizedBox(height: AppSpace.lg),
+              if (_catalogError case final String error)
+                AppNotice(error,
+                    error: true,
+                    action: TextButton(
+                        onPressed: _loadCatalog, child: const Text('重试')))
+              else if (_catalog == null)
+                const LinearProgressIndicator(),
+              Row(children: [
+                Expanded(
+                  child: _selector(
+                    label: '语言',
                     value: _locale,
-                    isExpanded: true,
-                    items: [
+                    choices: {
                       for (final item in locales)
-                        DropdownMenuItem(value: item, child: Text(item))
-                    ],
-                    onChanged: (value) {
-                      if (value != null) setState(() => _locale = value);
-                    })),
-            const SizedBox(width: 12),
-            DropdownButton<String>(
-                value: _gender,
-                items: const [
-                  DropdownMenuItem(value: '全部', child: Text('全部声音')),
-                  DropdownMenuItem(value: 'Female', child: Text('女声')),
-                  DropdownMenuItem(value: 'Male', child: Text('男声')),
-                ],
-                onChanged: (value) {
-                  if (value != null) setState(() => _gender = value);
-                }),
-          ]),
-          if (options.isNotEmpty)
-            DropdownButton<String>(
-              value: options.any((v) => v['id'] == _voice.voice)
-                  ? _voice.voice
-                  : null,
-              isExpanded: true,
-              hint: const Text('选择该语言的音色'),
-              items: [
-                for (final v in options)
-                  DropdownMenuItem(
-                      value: v['id'] as String,
-                      child: Text(v['name'] as String,
-                          overflow: TextOverflow.ellipsis))
+                        item: item == 'zh-CN' ? '普通话' : item
+                    },
+                    onChanged: (value) => setState(() => _locale = value),
+                  ),
+                ),
+                const SizedBox(width: AppSpace.md),
+                Expanded(
+                  child: _selector(
+                    label: '声音',
+                    value: _gender,
+                    choices: const {'全部': '全部', 'Female': '女声', 'Male': '男声'},
+                    onChanged: (value) => setState(() => _gender = value),
+                  ),
+                ),
+              ]),
+              if (options.isNotEmpty) ...[
+                const SizedBox(height: AppSpace.md),
+                _selector(
+                  label: '音色',
+                  value: selected,
+                  choices: {
+                    for (final item in options)
+                      item['id'] as String: item['name'] as String
+                  },
+                  onChanged: (value) =>
+                      setState(() => _voice = _voice.copyWith(voice: value)),
+                ),
               ],
-              onChanged: (value) {
-                if (value != null)
-                  setState(() => _voice = _voice.copyWith(voice: value));
-              },
-            ),
-          Text('语速 ${_voice.rate}%'),
-          Slider(
-              value: _voice.rate.toDouble(),
-              min: -35,
-              max: 35,
-              divisions: 14,
-              onChanged: (value) => setState(
-                  () => _voice = _voice.copyWith(rate: value.round()))),
-          Text('音调 ${_voice.pitch} Hz'),
-          Slider(
-              value: _voice.pitch.toDouble(),
-              min: -40,
-              max: 40,
-              divisions: 16,
-              onChanged: (value) => setState(
-                  () => _voice = _voice.copyWith(pitch: value.round()))),
-          Wrap(spacing: 12, children: [
-            OutlinedButton.icon(
-                icon: const Icon(Icons.volume_up_outlined),
-                label: const Text('试听微软音色'),
-                onPressed: _playback.state == PlaybackState.loading
-                    ? null
-                    : () {
-                        final voice = _voice;
-                        _playback.play(
-                            'preview', () => widget.api.preview(voice),
-                            voice: voice.voice,
-                            cacheKey: (voice.voice, voice.rate, voice.pitch));
-                      }),
-            OutlinedButton.icon(
-                icon: const Icon(Icons.speaker_outlined),
-                label: const Text('播放本机测试音'),
-                onPressed: _playback.testOutput),
-            if (_playback.selected != null)
-              TextButton(onPressed: _playback.stop, child: const Text('停止试听')),
-          ]),
-          if (_playback.error case final String error) Text(error),
-          if (_playback.diagnostic.isNotEmpty)
-            SelectableText(_playback.diagnostic),
-          SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('自动朗读新回复'),
-              value: _voice.autoRead,
-              onChanged: (value) =>
-                  setState(() => _voice = _voice.copyWith(autoRead: value))),
-          SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('减少小知动画'),
-              value: _reduced,
-              onChanged: (value) => setState(() => _reduced = value)),
-          TextButton(
-              onPressed: () => setState(() {
+              const SizedBox(height: AppSpace.md),
+              SoftCard(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _adjustment(
+                          '语速',
+                          '${_voice.rate}%',
+                          _voice.rate,
+                          35,
+                          14,
+                          (value) => setState(
+                              () => _voice = _voice.copyWith(rate: value))),
+                      const Divider(),
+                      const SizedBox(height: AppSpace.md),
+                      _adjustment(
+                          '音调',
+                          '${_voice.pitch} Hz',
+                          _voice.pitch,
+                          40,
+                          16,
+                          (value) => setState(
+                              () => _voice = _voice.copyWith(pitch: value))),
+                      Wrap(spacing: AppSpace.sm, children: [
+                        OutlinedButton.icon(
+                          icon: const Icon(Icons.play_arrow_outlined),
+                          label: Text(loading ? '正在合成…' : '试听微软音色'),
+                          onPressed: loading
+                              ? null
+                              : () {
+                                  final voice = _voice;
+                                  _playback.play('preview',
+                                      () => widget.api.preview(voice),
+                                      voice: voice.voice,
+                                      cacheKey: (
+                                        voice.voice,
+                                        voice.rate,
+                                        voice.pitch
+                                      ));
+                                },
+                        ),
+                        if (_playback.selected != null)
+                          TextButton(
+                              onPressed: _playback.stop,
+                              child: const Text('停止试听')),
+                      ]),
+                    ]),
+              ),
+              const SectionHeader('播放偏好'),
+              InsetGroup(children: [
+                SwitchListTile(
+                  title: const Text('自动朗读新回复'),
+                  value: _voice.autoRead,
+                  onChanged: (value) =>
+                      setState(() => _voice = _voice.copyWith(autoRead: value)),
+                ),
+                SwitchListTile(
+                  title: const Text('减少小知动画'),
+                  value: _reduced,
+                  onChanged: (value) => setState(() => _reduced = value),
+                ),
+              ]),
+              if (_playback.error case final String error) ...[
+                const SizedBox(height: AppSpace.md),
+                AppNotice(error, error: true),
+              ],
+              ExpansionTile(
+                title: const Text('本机播放诊断', style: AppText.callout),
+                tilePadding: EdgeInsets.zero,
+                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextButton.icon(
+                    icon: const Icon(Icons.speaker_outlined),
+                    label: const Text('播放本机测试音'),
+                    onPressed: _playback.testOutput,
+                  ),
+                  if (_playback.diagnostic.isNotEmpty)
+                    SelectableText(_playback.diagnostic,
+                        style: AppText.footnote),
+                ],
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => setState(() {
                     _voice = const VoiceSettings();
                     _reduced = false;
                   }),
-              child: const Text('恢复默认设置')),
-        ]),
-      ))),
+                  child: const Text('恢复默认设置'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
+
+  Widget _selector({
+    required String label,
+    required String? value,
+    required Map<String, String> choices,
+    required ValueChanged<String> onChanged,
+  }) =>
+      InputDecorator(
+        decoration: InputDecoration(labelText: label),
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<String>(
+            value: value,
+            isExpanded: true,
+            isDense: true,
+            hint: const Text('请选择'),
+            items: [
+              for (final MapEntry(key: key, value: name) in choices.entries)
+                DropdownMenuItem(
+                    value: key,
+                    child: Text(name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis)),
+            ],
+            onChanged: (value) {
+              if (value != null) onChanged(value);
+            },
+          ),
+        ),
+      );
+
+  Widget _adjustment(String label, String display, int value, int range,
+          int divisions, ValueChanged<int> change) =>
+      Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: Text(label, style: AppText.callout)),
+          Text(display, style: AppText.footnote),
+        ]),
+        Semantics(
+          label: label,
+          child: Slider(
+              value: value.toDouble(),
+              min: -range.toDouble(),
+              max: range.toDouble(),
+              divisions: divisions,
+              label: display,
+              onChanged: (value) => change(value.round())),
+        ),
+      ]);
 }

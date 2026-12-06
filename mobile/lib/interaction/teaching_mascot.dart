@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../widgets/xiaozhi.dart';
+import '../theme/app_theme.dart';
 
 enum TeachingMood { idle, listening, thinking, speaking, failed }
 
@@ -69,7 +70,7 @@ class _TeachingMascotState extends State<TeachingMascot>
       TeachingMood.failed => ('等待重试', Icons.info_outline),
       TeachingMood.idle => ('准备就绪', Icons.circle_outlined),
     };
-    return Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+    return Row(children: [
       ScaleTransition(
         scale: Tween<double>(
                 begin: 1, end: widget.mood == TeachingMood.idle ? 1.06 : 1.12)
@@ -82,7 +83,7 @@ class _TeachingMascotState extends State<TeachingMascot>
       const SizedBox(width: 4),
       Flexible(
           child: Text('${widget.nickname} · $caption',
-              overflow: TextOverflow.ellipsis)),
+              overflow: TextOverflow.ellipsis, style: AppText.footnote)),
     ]);
   }
 }

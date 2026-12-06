@@ -171,12 +171,16 @@ void main() {
     await tester.enterText(input, '写完了，继续讲。');
     await tester.pump();
     expect(tester.widget<TextField>(input).controller!.text, '写完了，继续讲。');
-    await tester.tap(find.byTooltip('清空画布'));
+    await tester.tap(find.byTooltip('板书设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空画布'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(paper.strokes.length, 2);
-    await tester.tap(find.byTooltip('清空画布'));
+    await tester.tap(find.byTooltip('板书设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清空画布'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();

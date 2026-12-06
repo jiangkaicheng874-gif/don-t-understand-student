@@ -59,41 +59,72 @@ class ProfilePage extends StatelessWidget {
       final auth = AuthScope.maybeOf(context);
       return LargeTitleScaffold(
         title: '个人中心',
-        maxContentWidth: 1200,
-        wideSingleColumn: true,
+        maxContentWidth: AppLayout.reading,
         children: [
           SoftCard(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(AppSpace.section),
             child: Row(children: [
-              const XiaozhiAvatar(size: 64),
-              const SizedBox(width: 16),
-              Expanded(child: Text(nickname, style: AppText.title)),
+              const XiaozhiAvatar(size: 62),
+              const SizedBox(width: AppSpace.lg),
+              Expanded(
+                  child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(nickname, style: AppText.title),
+                  const Text('教学伙伴', style: AppText.footnote),
+                ],
+              )),
               TextButton(
-                  onPressed: () => showNicknameSheet(context),
-                  child: const Text('修改昵称')),
+                onPressed: () => showNicknameSheet(context),
+                child: const Text('修改昵称'),
+              ),
             ]),
           ),
-          if (auth != null) ...[
-            if (auth.user case final user?)
-              ListTile(
-                leading: const Icon(Icons.record_voice_over_outlined),
-                title: const Text('声音设置'),
+          const SectionHeader('小知设置'),
+          InsetGroup(children: [
+            if (auth?.user case final user?)
+              GroupRow(
+                leading: const IconTile(Icons.record_voice_over_outlined),
+                title: '声音设置',
+                subtitle: '音色、语速、音调和自动朗读',
                 onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute<void>(
-                      builder: (_) => VoiceSettingsPage(
-                          api: VoiceApi(auth.api),
-                          preferences:
-                              VoicePreferences(auth.api.baseUrl, user.id)),
-                    )),
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => VoiceSettingsPage(
+                      api: VoiceApi(auth!.api),
+                      preferences: VoicePreferences(auth.api.baseUrl, user.id),
+                    ),
+                  ),
+                ),
               ),
-            const SectionHeader('我的账号'),
-            SoftCard(child: Text('${auth.user?.displayName ?? ''} · 学生')),
-            TextButton(
-                onPressed: auth.onServerSettings, child: const Text('连接设置')),
-            TextButton(onPressed: auth.logout, child: const Text('退出登录')),
+            GroupRow(
+              leading: const IconTile(Icons.psychology_outlined),
+              title: '基础水平与知识状态',
+              subtitle: '备课时选择基础水平，讲题时查看小知的知识状态。',
+              trailing: TextButton(
+                  onPressed: () => s.selectTab(1), child: const Text('授课')),
+            ),
+          ]),
+          if (auth != null) ...[
+            const SectionHeader('账号与连接'),
+            InsetGroup(children: [
+              GroupRow(
+                leading: const IconTile(Icons.person_outline),
+                title: auth.user?.displayName ?? '学生',
+                subtitle: '学生',
+              ),
+              GroupRow(
+                leading: const IconTile(Icons.dns_outlined),
+                title: '连接设置',
+                onTap: auth.onServerSettings,
+              ),
+              GroupRow(
+                leading: const IconTile(Icons.logout, color: AppColors.red),
+                title: '退出登录',
+                onTap: auth.logout,
+              ),
+            ]),
           ],
-          const Text('小知的知识状态可在讲题页面查看。', style: AppText.footnote),
         ],
       );
     }
@@ -111,8 +142,10 @@ class ProfilePage extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Text(nickname,
-                        style: AppText.largeTitle.copyWith(fontSize: 28)),
+                    Flexible(
+                        child: Text(nickname,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.title)),
                     const SizedBox(width: 8),
                     GestureDetector(
                       onTap: () => showNicknameSheet(context),
@@ -317,7 +350,7 @@ class ProfilePage extends StatelessWidget {
 
     return LargeTitleScaffold(
       title: '小知 · 演示',
-      maxContentWidth: 1200,
+      maxContentWidth: AppLayout.content,
       wideSingleColumn: true,
       children: [
         heroCard,

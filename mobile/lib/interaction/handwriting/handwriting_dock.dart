@@ -62,11 +62,10 @@ class _HandwritingDockState extends State<HandwritingDock> {
 
   @override
   Widget build(BuildContext context) {
-    final screen = MediaQuery.sizeOf(context);
     return LayoutBuilder(builder: (context, bounds) {
       final width = bounds.maxWidth;
       final height = bounds.maxHeight;
-      final split = widget.open && width >= 850 && screen.width > screen.height;
+      final split = widget.open && AppLayout.isSplit(context, width: width);
       final bottom = widget.open && !split && !widget.keyboardVisible;
       final maxWidthFraction = ((width - 355) / width).clamp(.34, .66);
       final panelWidth = width * _widthFraction.clamp(.34, maxWidthFraction);
@@ -101,7 +100,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
                 onHorizontalDragUpdate: (details) =>
                     resizeWidth(details.delta.dx),
                 child: const SizedBox(
-                  width: 16,
+                  width: AppSpace.lg,
                   height: double.infinity,
                   child: Center(
                     child: SizedBox(
@@ -109,7 +108,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
                       height: 42,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: Color(0xffbac9da),
+                          color: AppColors.outline,
                           borderRadius: BorderRadius.all(Radius.circular(3)),
                         ),
                       ),
@@ -124,7 +123,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
           key: const ValueKey('handwriting-chat-layout'),
           child: Column(children: [
             Expanded(child: widget.chat),
-            if (bottom && panelHeight >= 135)
+            if (bottom && panelHeight >= (widget.actions == null ? 135 : 176))
               SizedBox(
                 key: const Key('handwriting-bottom-panel'),
                 height: panelHeight,

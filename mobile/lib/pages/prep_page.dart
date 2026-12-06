@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../data/api_models.dart';
@@ -150,103 +149,101 @@ class _PrepPageState extends State<PrepPage> {
         child: Column(
           children: [
             Expanded(
-              child: ListView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                children: [
-                  if (free)
-                    TextField(
-                        controller: _topic,
-                        enabled: !_starting,
-                        maxLength: 500,
-                        decoration: const InputDecoration(labelText: '教学主题或题目'))
-                  else ...[
-                    Text(assignment?.title ?? s.point.title,
-                        style: AppText.largeTitle.copyWith(fontSize: 28)),
-                    const SizedBox(height: 6),
-                    Text(assignment?.question ?? s.point.question,
-                        style: AppText.callout
-                            .copyWith(color: AppColors.secondary)),
-                    if (assignment != null &&
-                        assignment.requirements.isNotEmpty)
-                      Text(assignment.requirements),
-                  ],
-                  const SectionHeader('你的基础如何？'),
-                  SizedBox(
-                    width: double.infinity,
-                    child: CupertinoSlidingSegmentedControl<Basis>(
-                      groupValue: s.basis,
-                      children: {
-                        for (final b in Basis.values)
-                          b: Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Text(b.label, style: AppText.callout))
-                      },
-                      onValueChanged: (b) {
-                        if (b != null) s.setBasis(b);
-                      },
-                    ),
-                  ),
-                  if (!free && assignment == null) ...[
-                    const SectionHeader('备课资料'),
-                    SoftCard(
-                        child: SizedBox(
-                            width: double.infinity,
-                            child: _bullets(s.point.materials[s.basis]!))),
-                    const SectionHeader('前置概念'),
-                    SoftCard(
-                        child: SizedBox(
-                            width: double.infinity,
-                            child: _bullets(s.point.prerequisites[s.basis]!,
-                                dot: AppColors.teal))),
-                    const SectionHeader('常见误区'),
-                    SoftCard(
-                        child: SizedBox(
-                            width: double.infinity,
-                            child: _bullets(s.point.misconceptions,
-                                dot: AppColors.orange))),
-                    const SectionHeader('讲解提示'),
-                    SoftCard(
-                        child: SizedBox(
-                            width: double.infinity,
-                            child:
-                                _bullets(s.point.tips, dot: AppColors.green))),
-                  ],
-                  if (free) ...[
-                    const SectionHeader('我的教案（可选）'),
-                    TextField(
-                      controller: _practicePlan,
-                      enabled: !_starting,
-                      maxLength: 4000,
-                      minLines: 2,
-                      maxLines: 5,
-                      decoration:
-                          const InputDecoration(hintText: '写下教学步骤，讲题中可以随时查看。'),
-                    ),
-                  ],
-                  SectionHeader(free ? '教学要求（可选）' : '我的讲解提纲'),
-                  const SizedBox(height: 10),
-                  SoftCard(
-                    child: TextField(
-                      controller: _outline,
-                      enabled: !_starting,
-                      readOnly: widget.savedOutline != null,
-                      maxLength: free ? 1200 : null,
-                      minLines: 3,
-                      maxLines: 8,
-                      style: AppText.body,
-                      decoration: InputDecoration(
-                        border: InputBorder.none,
-                        hintText: free ? '例如：希望小知能推导并举例' : '先写下要讲的概念、推导和例题。',
+              child: AppContent(
+                  width: AppLayout.reading,
+                  child: ListView(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+                    children: [
+                      if (free)
+                        TextField(
+                            controller: _topic,
+                            enabled: !_starting,
+                            maxLength: 500,
+                            decoration:
+                                const InputDecoration(labelText: '教学主题或题目'))
+                      else ...[
+                        Text(assignment?.title ?? s.point.title,
+                            style: AppText.largeTitle.copyWith(fontSize: 28)),
+                        const SizedBox(height: 6),
+                        Text(assignment?.question ?? s.point.question,
+                            style: AppText.callout
+                                .copyWith(color: AppColors.secondary)),
+                        if (assignment != null &&
+                            assignment.requirements.isNotEmpty)
+                          Text(assignment.requirements),
+                      ],
+                      const SectionHeader('你的基础如何？'),
+                      SegmentedButton<Basis>(
+                        showSelectedIcon: false,
+                        segments: [
+                          for (final basis in Basis.values)
+                            ButtonSegment(
+                                value: basis, label: Text(basis.label)),
+                        ],
+                        selected: {s.basis},
+                        onSelectionChanged: (value) => s.setBasis(value.single),
                       ),
-                    ),
-                  ),
-                ],
-              ),
+                      if (free) ...[
+                        const SectionHeader('我的教案（可选）'),
+                        TextField(
+                          controller: _practicePlan,
+                          enabled: !_starting,
+                          maxLength: 4000,
+                          minLines: 2,
+                          maxLines: 5,
+                          decoration: const InputDecoration(
+                              hintText: '写下教学步骤，讲题中可以随时查看。'),
+                        ),
+                      ],
+                      SectionHeader(free ? '教学要求（可选）' : '我的讲解提纲'),
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: _outline,
+                        enabled: !_starting,
+                        readOnly: widget.savedOutline != null,
+                        maxLength: free ? 1200 : null,
+                        minLines: 5,
+                        maxLines: 9,
+                        style: AppText.body,
+                        decoration: InputDecoration(
+                          alignLabelWithHint: true,
+                          hintText: free ? '例如：希望小知能推导并举例' : '先写下要讲的概念、推导和例题。',
+                        ),
+                      ),
+                      if (!free && assignment == null) ...[
+                        const SectionHeader('备课资料'),
+                        SoftCard(
+                            child: SizedBox(
+                                width: double.infinity,
+                                child: _bullets(s.point.materials[s.basis]!))),
+                        const SectionHeader('前置概念'),
+                        SoftCard(
+                            child: SizedBox(
+                                width: double.infinity,
+                                child: _bullets(s.point.prerequisites[s.basis]!,
+                                    dot: AppColors.teal))),
+                        const SectionHeader('常见误区'),
+                        SoftCard(
+                            child: SizedBox(
+                                width: double.infinity,
+                                child: _bullets(s.point.misconceptions,
+                                    dot: AppColors.orange))),
+                        const SectionHeader('讲解提示'),
+                        SoftCard(
+                            child: SizedBox(
+                                width: double.infinity,
+                                child: _bullets(s.point.tips,
+                                    dot: AppColors.green))),
+                      ],
+                    ],
+                  )),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+            AppContent(
+              width: AppLayout.reading,
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpace.page, AppSpace.sm, AppSpace.page, AppSpace.md),
               child: PrimaryButton(
                 label: _starting
                     ? '正在连接…'

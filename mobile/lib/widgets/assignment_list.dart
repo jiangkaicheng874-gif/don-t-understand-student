@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../data/api_client.dart';
@@ -93,7 +92,7 @@ class _AssignmentListState extends State<AssignmentList> {
             padding: const EdgeInsets.all(20),
             child: Row(
               children: [
-                const IconTile(CupertinoIcons.tray,
+                const IconTile(Icons.inbox_outlined,
                     color: AppColors.secondary, size: 40),
                 const SizedBox(width: 14),
                 const Expanded(
@@ -116,7 +115,7 @@ class _AssignmentListState extends State<AssignmentList> {
           children: [
             for (final a in list)
               GroupRow(
-                leading: const IconTile(CupertinoIcons.doc_text_fill,
+                leading: const IconTile(Icons.assignment_outlined,
                     color: AppColors.blue),
                 title: a.title,
                 subtitle: '${a.question} · ${_dueText(a)}',

@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import '../data/course_catalog.dart';
@@ -24,9 +23,10 @@ class CourseGrid extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        const spacing = 12.0;
-        final columns = constraints.maxWidth >= 420 ? 2 : 1;
-        final itemWidth = (constraints.maxWidth - spacing * (columns - 1)) / columns;
+        const spacing = AppSpace.md;
+        final columns = constraints.maxWidth >= AppLayout.form ? 2 : 1;
+        final itemWidth =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,
@@ -45,19 +45,22 @@ class CourseGrid extends StatelessWidget {
               child: Pressable(
                 onTap: onAdd,
                 child: Container(
-                  height: 96,
+                  height: 84,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: AppColors.blue.withValues(alpha: 0.05),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: AppColors.blue.withValues(alpha: 0.3)),
+                    color: AppColors.card,
+                    borderRadius: BorderRadius.circular(AppRadius.panel),
+                    border: Border.all(color: AppColors.separator),
                   ),
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Icon(CupertinoIcons.add, size: 16, color: AppColors.blue),
+                      const Icon(Icons.add, size: 16, color: AppColors.blue),
                       const SizedBox(width: 6),
-                      Text('添加课程', style: AppText.callout.copyWith(color: AppColors.blue, fontWeight: FontWeight.w600)),
+                      Text('添加课程',
+                          style: AppText.callout.copyWith(
+                              color: AppColors.blue,
+                              fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ),
@@ -71,7 +74,8 @@ class CourseGrid extends StatelessWidget {
 }
 
 class CourseCard extends StatelessWidget {
-  const CourseCard({super.key, required this.entry, this.selected = false, this.onTap});
+  const CourseCard(
+      {super.key, required this.entry, this.selected = false, this.onTap});
 
   final CourseEntry entry;
   final bool selected;
@@ -83,12 +87,13 @@ class CourseCard extends StatelessWidget {
     return Pressable(
       onTap: onTap,
       child: Container(
-        height: 96,
+        height: 84,
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          color: selected ? AppColors.blue.withValues(alpha: 0.09) : AppColors.card,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: selected ? AppColors.blue.withValues(alpha: 0.55) : AppColors.separator),
+          color: selected ? AppColors.brandTint : AppColors.card,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          border: Border.all(
+              color: selected ? AppColors.blue : AppColors.separator),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -97,7 +102,7 @@ class CourseCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  active ? CupertinoIcons.book_fill : CupertinoIcons.lock_fill,
+                  active ? Icons.menu_book_outlined : Icons.lock_outline,
                   size: 14,
                   color: active ? AppColors.blue : AppColors.secondary,
                 ),
@@ -117,7 +122,9 @@ class CourseCard extends StatelessWidget {
               ],
             ),
             Text(
-              active ? '${entry.subject} · ${entry.note ?? ''}' : '${entry.subject} · 未开发',
+              active
+                  ? '${entry.subject} · ${entry.note ?? ''}'
+                  : '${entry.subject} · 未开发',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: AppText.caption,

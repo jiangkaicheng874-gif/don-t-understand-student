@@ -43,143 +43,103 @@ class _LoginPageState extends State<LoginPage> {
     final message = auth.errorMessage ?? auth.noticeMessage;
 
     return Scaffold(
-      backgroundColor: AppColors.background,
+      backgroundColor: AppColors.card,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) => SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(24, 20, 24, 24),
+            padding: const EdgeInsets.all(AppSpace.section),
             child: ConstrainedBox(
-              constraints:
-                  BoxConstraints(minHeight: constraints.maxHeight - 44),
+              constraints: BoxConstraints(
+                minHeight: (constraints.maxHeight - AppSpace.section * 2)
+                    .clamp(0.0, double.infinity),
+              ),
               child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 400),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Center(child: XiaozhiFloating(height: 132)),
-                      const SizedBox(height: 10),
-                      Text(
-                        '不懂同学',
-                        textAlign: TextAlign.center,
-                        style: AppText.largeTitle.copyWith(fontSize: 30),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'AI 主动学习系统 · 以教促学',
-                        textAlign: TextAlign.center,
-                        style: AppText.footnote,
-                      ),
-                      const SizedBox(height: 26),
-                      SoftCard(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 4),
-                        child: Column(
-                          children: [
-                            TextField(
-                              controller: _username,
-                              style: AppText.body,
-                              autocorrect: false,
-                              textInputAction: TextInputAction.next,
-                              decoration: const InputDecoration(
-                                border: InputBorder.none,
-                                hintText: '账号',
-                                prefixIcon: Icon(Icons.person_outline,
-                                    size: 20, color: AppColors.secondary),
-                              ),
-                            ),
-                            const Divider(
-                                height: 1,
-                                thickness: 0.5,
-                                color: AppColors.separator),
-                            TextField(
-                              controller: _password,
-                              style: AppText.body,
-                              obscureText: _obscure,
-                              textInputAction: TextInputAction.done,
-                              onSubmitted: (_) => _submit(),
-                              decoration: InputDecoration(
-                                border: InputBorder.none,
-                                hintText: '密码',
-                                prefixIcon: const Icon(Icons.lock_outline,
-                                    size: 20, color: AppColors.secondary),
-                                suffixIcon: IconButton(
-                                  onPressed: () =>
-                                      setState(() => _obscure = !_obscure),
-                                  icon: Icon(
-                                    _obscure
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                    size: 20,
-                                    color: AppColors.secondary,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      if (message != null) ...[
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: AppColors.red.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(Icons.error_outline,
-                                  size: 18, color: AppColors.red),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(message,
-                                    style: AppText.footnote
-                                        .copyWith(color: AppColors.red)),
-                              ),
-                            ],
+                child: SizedBox(
+                  width: 360,
+                  child: AutofillGroup(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Center(child: XiaozhiImage(height: 98)),
+                        const SizedBox(height: AppSpace.md),
+                        const Text('不懂同学',
+                            textAlign: TextAlign.center,
+                            style: AppText.largeTitle),
+                        const SizedBox(height: AppSpace.sm),
+                        const Text('讲给小知听，理清自己的思路。',
+                            textAlign: TextAlign.center,
+                            style: AppText.footnote),
+                        const SizedBox(height: AppSpace.major),
+                        TextField(
+                          controller: _username,
+                          autofillHints: const [AutofillHints.username],
+                          autocorrect: false,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(
+                            labelText: '账号',
+                            prefixIcon: Icon(Icons.person_outline),
                           ),
                         ),
-                      ],
-                      const SizedBox(height: 18),
-                      PrimaryButton(
-                        label: auth.busy ? '登录中…' : '登录',
-                        onPressed: auth.busy ? null : _submit,
-                      ),
-                      const SizedBox(height: 22),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text('演示账号', style: AppText.caption),
-                          const SizedBox(width: 10),
-                          Pressable(
-                            onTap: () => _useDemo('demo_student'),
-                            child: const Pill('学生', color: AppColors.blue),
+                        const SizedBox(height: AppSpace.md),
+                        TextField(
+                          controller: _password,
+                          autofillHints: const [AutofillHints.password],
+                          obscureText: _obscure,
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) => _submit(),
+                          decoration: InputDecoration(
+                            labelText: '密码',
+                            prefixIcon: const Icon(Icons.lock_outline),
+                            suffixIcon: AppToolButton(
+                              label: _obscure ? '显示密码' : '隐藏密码',
+                              onPressed: () =>
+                                  setState(() => _obscure = !_obscure),
+                              icon: _obscure
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Pressable(
-                            onTap: () => _useDemo('demo_teacher'),
-                            child: const Pill('教师', color: AppColors.green),
-                          ),
+                        ),
+                        if (message != null) ...[
+                          const SizedBox(height: AppSpace.md),
+                          AppNotice(message, error: auth.errorMessage != null),
                         ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '密码均为 Demo123456，点击自动填入',
-                        textAlign: TextAlign.center,
-                        style: AppText.caption,
-                      ),
-                      const SizedBox(height: 24),
-                      Center(
-                        child: TextButton.icon(
-                          onPressed: auth.onServerSettings,
-                          icon: const Icon(Icons.dns_outlined, size: 16),
-                          label: Text(auth.api.baseUrl, style: AppText.caption),
+                        const SizedBox(height: AppSpace.lg),
+                        PrimaryButton(
+                          label: auth.busy ? '登录中…' : '登录',
+                          onPressed: auth.busy ? null : _submit,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: AppSpace.section),
+                        const Divider(),
+                        const SizedBox(height: AppSpace.sm),
+                        Wrap(
+                            alignment: WrapAlignment.center,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              const Text('演示账号', style: AppText.footnote),
+                              TextButton(
+                                  onPressed: () => _useDemo('demo_student'),
+                                  child: const Text('学生')),
+                              TextButton(
+                                  onPressed: () => _useDemo('demo_teacher'),
+                                  child: const Text('教师')),
+                            ]),
+                        if (auth.onServerSettings != null)
+                          Center(
+                            child: TextButton.icon(
+                              onPressed: auth.onServerSettings,
+                              icon: const Icon(Icons.dns_outlined, size: 18),
+                              label: const Text('连接设置'),
+                            ),
+                          ),
+                        Text(auth.api.baseUrl,
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.caption),
+                      ],
+                    ),
                   ),
                 ),
               ),

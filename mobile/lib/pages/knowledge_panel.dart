@@ -1,10 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+
 class KnowledgePanel extends StatefulWidget {
   const KnowledgePanel(
-      {super.key, required this.load, required this.messageCount});
+      {super.key,
+      required this.load,
+      required this.messageCount,
+      this.alwaysExpanded = false});
   final Future<Map?> Function({bool initialize}) load;
   final int messageCount;
+  final bool alwaysExpanded;
 
   @override
   State<KnowledgePanel> createState() => _KnowledgePanelState();
@@ -13,6 +19,15 @@ class KnowledgePanel extends StatefulWidget {
 class _KnowledgePanelState extends State<KnowledgePanel> {
   Future<Map?>? _knowledge;
   bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.alwaysExpanded) {
+      _open = true;
+      _knowledge = widget.load(initialize: true);
+    }
+  }
 
   @override
   void didUpdateWidget(KnowledgePanel oldWidget) {
@@ -30,38 +45,54 @@ class _KnowledgePanelState extends State<KnowledgePanel> {
   }
 
   @override
-  Widget build(BuildContext context) => ExpansionTile(
-        title: const Text('小知的知识状态'),
-        onExpansionChanged: (open) {
-          _open = open;
-          if (open) _reload();
-        },
+  Widget build(BuildContext context) {
+    if (widget.alwaysExpanded) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_open)
-            FutureBuilder<Map?>(
-              future: _knowledge,
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: Text('正在读取教学目标与讲解证据…'),
-                  );
-                }
-                final data = snapshot.data;
-                if (data == null) {
-                  return TextButton(
-                      onPressed: _reload, child: const Text('知识状态暂未就绪，重试'));
-                }
-                return _KnowledgeDetails(data: data);
-              },
-            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(
+                AppSpace.page, 0, AppSpace.page, AppSpace.lg),
+            child: Text('小知的知识状态', style: AppText.title),
+          ),
+          _results(),
         ],
+      );
+    }
+    return ExpansionTile(
+      title: const Text('小知的知识状态'),
+      onExpansionChanged: (open) {
+        _open = open;
+        if (open) _reload();
+      },
+      children: [if (_open) _results()],
+    );
+  }
+
+  Widget _results() => FutureBuilder<Map?>(
+        future: _knowledge,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('正在读取教学目标与讲解证据…'),
+            );
+          }
+          final data = snapshot.data;
+          if (data == null) {
+            return TextButton(
+                onPressed: _reload, child: const Text('知识状态暂未就绪，重试'));
+          }
+          return _KnowledgeDetails(data: data, expanded: widget.alwaysExpanded);
+        },
       );
 }
 
 class _KnowledgeDetails extends StatelessWidget {
-  const _KnowledgeDetails({required this.data});
+  const _KnowledgeDetails({required this.data, required this.expanded});
   final Map data;
+  final bool expanded;
 
   @override
   Widget build(BuildContext context) {
@@ -86,8 +117,9 @@ class _KnowledgeDetails extends StatelessWidget {
       '人类已回应的问题': 'resolved_questions',
     };
     return ConstrainedBox(
-      constraints:
-          BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.24),
+      constraints: BoxConstraints(
+          maxHeight:
+              MediaQuery.sizeOf(context).height * (expanded ? 0.62 : 0.24)),
       child: ListView(
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),

@@ -93,7 +93,7 @@ class ReportsPage extends StatelessWidget {
                     ]),
               ),
               const Icon(CupertinoIcons.chevron_forward,
-                  size: 16, color: Color(0xFFC4C4C7)),
+                  size: 16, color: AppColors.secondary),
             ]),
           )
         : SoftCard(
@@ -183,7 +183,7 @@ class ReportsPage extends StatelessWidget {
 
     return LargeTitleScaffold(
       title: '报告 · 演示',
-      maxContentWidth: 1200,
+      maxContentWidth: AppLayout.content,
       wideSingleColumn: true,
       children: [
         statStrip,

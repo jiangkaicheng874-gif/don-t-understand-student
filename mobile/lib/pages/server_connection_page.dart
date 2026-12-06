@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_theme.dart';
+import '../widgets/common.dart';
+
 import '../data/server_connection.dart';
 
 class ServerConnectionPage extends StatefulWidget {
@@ -129,14 +132,11 @@ class _ServerConnectionPageState extends State<ServerConnectionPage> {
                 child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
+              constraints: const BoxConstraints(maxWidth: AppLayout.form),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('连接教学服务',
-                      style: Theme.of(context).textTheme.headlineSmall),
-                  const SizedBox(height: 8),
                   const Text('将平板与 Mac 连到同一热点，然后在 Mac 上启动教学服务。'),
                   const SizedBox(height: 16),
                   OutlinedButton.icon(
@@ -164,6 +164,7 @@ class _ServerConnectionPageState extends State<ServerConnectionPage> {
                           const TextInputType.numberWithOptions(decimal: true),
                       decoration:
                           const InputDecoration(labelText: 'Mac 的 IPv4 地址')),
+                  const SizedBox(height: AppSpace.md),
                   TextField(
                       controller: port,
                       enabled: !busy,
@@ -171,7 +172,7 @@ class _ServerConnectionPageState extends State<ServerConnectionPage> {
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(labelText: '端口')),
                   const SizedBox(height: 12),
-                  Semantics(liveRegion: true, child: Text(status)),
+                  Semantics(liveRegion: true, child: AppNotice(status)),
                   const SizedBox(height: 12),
                   Wrap(spacing: 8, children: [
                     OutlinedButton(

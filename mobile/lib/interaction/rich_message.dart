@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+
+import '../theme/app_theme.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
@@ -129,7 +131,7 @@ class RichMessage extends StatelessWidget {
           tableHead: style.copyWith(fontWeight: FontWeight.bold),
           tableColumnWidth: const IntrinsicColumnWidth(),
           code: style.copyWith(
-              fontFamily: 'monospace', backgroundColor: Colors.black12),
+              fontFamily: 'monospace', backgroundColor: AppColors.neutralTint),
         ),
         // Do not load untrusted remote images or activate external links from a model reply.
         imageBuilder: (uri, title, alt) => Text(alt ?? '图片', style: style),
@@ -197,13 +199,13 @@ class CodePanel extends StatelessWidget {
     'java': 'java'
   };
   static const _color = {
-    'keyword': Color(0xffb251ad),
-    'string': Color(0xff38763c),
-    'number': Color(0xff925519),
-    'comment': Color(0xff637385),
-    'type': Color(0xff2259a0),
-    'built_in': Color(0xff2259a0),
-    'literal': Color(0xff7251a0)
+    'keyword': AppColors.codeKeyword,
+    'string': AppColors.codeString,
+    'number': AppColors.orange,
+    'comment': AppColors.codeComment,
+    'type': AppColors.codeLiteral,
+    'built_in': AppColors.codeLiteral,
+    'literal': AppColors.purple
   };
 
   TextSpan _node(hl.Node node) => TextSpan(
@@ -230,13 +232,14 @@ class CodePanel extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-          color: const Color(0xffeef2f8),
-          borderRadius: BorderRadius.circular(8)),
+          color: AppColors.background,
+          border: Border.all(color: AppColors.separator),
+          borderRadius: BorderRadius.circular(AppRadius.control)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
           Flexible(
               child: Text(label.isEmpty ? '代码' : label,
-                  overflow: TextOverflow.ellipsis)),
+                  style: AppText.caption, overflow: TextOverflow.ellipsis)),
           IconButton(
               tooltip: '复制代码',
               onPressed: () => Clipboard.setData(ClipboardData(text: code)),
@@ -246,10 +249,7 @@ class CodePanel extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Text.rich(
                 TextSpan(text: spans == null ? code : null, children: spans),
-                style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 13,
-                    color: Color(0xff182b41)))),
+                style: AppText.code)),
       ]),
     );
   }

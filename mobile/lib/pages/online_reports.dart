@@ -45,7 +45,7 @@ class _OnlineReportsState extends State<OnlineReports> {
     final state = AppScope.of(context);
     return LargeTitleScaffold(
       title: '报告',
-      maxContentWidth: 1200,
+      maxContentWidth: AppLayout.reading,
       wideSingleColumn: true,
       children: [
         if (!state.sessionActive && state.messages.isNotEmpty)
@@ -64,7 +64,10 @@ class _OnlineReportsState extends State<OnlineReports> {
               return const Center(child: CircularProgressIndicator());
             }
             if (snapshot.hasError)
-              return SoftCard(child: Text('${snapshot.error}'));
+              return AppNotice('${snapshot.error}',
+                  error: true,
+                  action:
+                      TextButton(onPressed: _refresh, child: const Text('重试')));
             final records = snapshot.data ?? [];
             if (records.isEmpty)
               return const SoftCard(child: Text('还没有新的学习报告'));
@@ -80,6 +83,7 @@ class _OnlineReportsState extends State<OnlineReports> {
             ]);
           },
         ),
+        const SizedBox(height: AppSpace.lg),
         const Text('报告记录讲题过程。正式测验成绩与掌握度尚未接入。', style: AppText.footnote),
       ],
     );

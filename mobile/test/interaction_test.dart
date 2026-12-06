@@ -174,8 +174,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1300));
     final input = find.byKey(const Key('teaching-input'));
     expect(tester.widget<TextField>(input).controller!.text, '第一段中文讲解 第二段协方差');
-    expect(find.textContaining('文字已填入下方'), findsOneWidget);
-    expect(find.text('发送文字'), findsOneWidget);
+    expect(find.textContaining('已转成文字'), findsOneWidget);
+    expect(find.byTooltip('发送文字'), findsOneWidget);
     expect(state.messages.where((msg) => msg.role.name == 'user'), isEmpty);
     await tester.enterText(input, '手动更正后的协方差讲解');
     await tester.pump();
@@ -416,7 +416,7 @@ def find(a, target):
     await tester.pumpAndSettle();
     expect(find.text('使用取模运算'), findsOneWidget);
     expect(find.text('我来考考你'), findsNothing);
-    await tester.tap(find.text('讲题快捷指令'));
+    await tester.tap(find.byTooltip('讲题快捷指令'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('我来考考你'));
     await tester.pumpAndSettle();

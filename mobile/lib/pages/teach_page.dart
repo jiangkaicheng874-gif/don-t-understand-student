@@ -21,6 +21,7 @@ import '../state/ai_profile_state.dart';
 import '../state/app_state.dart';
 import '../state/auth_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/common.dart';
 import 'knowledge_panel.dart';
 import 'report_page.dart';
 
@@ -52,7 +53,6 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
   bool _reduceMotion = false;
   bool _thinking = false;
   bool _sideReference = false;
-  bool _showShortcuts = false;
   bool _openingMic = false;
   bool _boardOpen = false;
   bool _draftRead = false;
@@ -392,7 +392,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   void _showReference(AppState state) {
     final size = MediaQuery.sizeOf(context);
-    if (!_boardOpen && size.width >= 850 && size.width > size.height) {
+    if (!_boardOpen && AppLayout.isSplit(context)) {
       setState(() {
         _sideReference = !_sideReference;
         if (_sideReference) _reference = _loadReference(state);
@@ -470,37 +470,45 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   String _summary(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
-  Widget _shortcutBar(AppState state) {
-    if (!state.onlineTeaching) return const SizedBox.shrink();
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      TextButton.icon(
-          onPressed: () => setState(() => _showShortcuts = !_showShortcuts),
-          icon: Icon(_showShortcuts ? Icons.expand_less : Icons.expand_more),
-          label: const Text('讲题快捷指令')),
-      if (_showShortcuts)
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          child: Row(children: [
-            for (final item in _shortcuts.entries)
-              Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ActionChip(
-                    label: Text(item.key),
-                    onPressed: _canCompose
-                        ? () => _send(state, item.value, null, fromInput: false)
-                        : null,
-                  )),
-            ActionChip(
-                label: const Text('我来考考你'),
-                onPressed: _canCompose ? _quizDraft : null),
-            const SizedBox(width: 6),
-            ActionChip(
-                label: const Text('大老师提示'),
-                onPressed: _canCompose ? () => _hint(state) : null),
-          ]),
+  Widget _teachingTools(AppState state) => PopupMenuButton<String>(
+        tooltip: '讲题快捷指令',
+        icon: const Icon(Icons.auto_awesome_outlined),
+        enabled: _canCompose,
+        onSelected: (action) {
+          if (action == 'quiz') {
+            _quizDraft();
+          } else if (action == 'hint') {
+            _hint(state);
+          } else {
+            _send(state, _shortcuts[action]!, null, fromInput: false);
+          }
+        },
+        itemBuilder: (context) => [
+          for (final title in _shortcuts.keys)
+            PopupMenuItem(value: title, child: Text(title)),
+          const PopupMenuItem(value: 'quiz', child: Text('我来考考你')),
+          const PopupMenuItem(value: 'hint', child: Text('大老师提示')),
+        ],
+      );
+
+  void _showKnowledge(AppState state) {
+    showModalBottomSheet<void>(
+      context: context,
+      requestFocus: false,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => ListenableBuilder(
+        listenable: state,
+        builder: (_, __) => SafeArea(
+          top: false,
+          child: KnowledgePanel(
+            load: state.loadKnowledge,
+            messageCount: state.messages.length,
+            alwaysExpanded: true,
+          ),
         ),
-    ]);
+      ),
+    );
   }
 
   Widget _recordingPanel() {
@@ -514,15 +522,11 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
             : _dictation.full
                 ? '录音已满 60 秒'
                 : '录音中 · $elapsed 秒';
-    final instruction = finishing
-        ? '识别完成后，文字会填入下方输入框。'
-        : _dictation.usingMac
-            ? '讲完后点「完成识别」，由同一局域网的 Mac 转成文字。'
-            : '讲完后点「完成识别」，再检查输入框里的文字。';
+    final instruction = finishing ? '完成后会填入输入框。' : '讲完后点「完成识别」，检查文字后再发送。';
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: AppText.callout),
+        Text(title, style: AppText.headline),
         Text(instruction, style: AppText.footnote),
         if (_dictation.recording && !_dictation.full)
           LinearProgressIndicator(value: _dictation.level),
@@ -536,7 +540,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           if (_recording)
             TextButton(
                 onPressed: _dictation.cancel,
-                child: Text(finishing ? '放弃这段' : '取消录音')),
+                child: Text(finishing ? '取消识别' : '取消录音')),
         ]),
       ]),
     );
@@ -602,9 +606,9 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           final ready = _board.strokes.isNotEmpty && !_boardFlow.busy;
           final api = state.api?.transport;
           final session = state.remoteSessionId;
-          return Row(children: [
+          return Row(mainAxisSize: MainAxisSize.min, children: [
             if (_boardFlow.current != null)
-              TextButton(
+              FilledButton(
                 onPressed: ready && _canCompose && session != null
                     ? () => _submitBoard(state)
                     : null,
@@ -638,118 +642,202 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   Widget _composerContent(AppState state) {
     final quote = _quote;
-    return ColoredBox(
-      color: AppColors.card,
-      child: SafeArea(
-          top: false,
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            _shortcutBar(state),
-            if (state.onlineTeaching && _boardFlow.current != null)
-              ListTile(
-                dense: true,
-                leading: const Icon(Icons.draw_outlined),
-                title: const Text('当前消息附带已确认板书'),
-                trailing: TextButton(
-                  onPressed: _thinking ? null : _boardFlow.discardConfirmation,
-                  child: const Text('取消附带'),
-                ),
-              )
-            else if (_boardFlow.stale)
-              const Text('板书已有变化，请重新识别或手动核对。', style: AppText.footnote),
-            if (quote != null)
-              ListTile(
-                dense: true,
-                visualDensity: VisualDensity.compact,
-                leading: const Icon(Icons.reply, size: 18),
-                title: Text(_summary(quote.text),
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                trailing: IconButton(
-                    tooltip: '取消引用',
-                    onPressed: _canCompose
-                        ? () => setState(() => _quote = null)
-                        : null,
-                    icon: const Icon(Icons.close, size: 18)),
-              ),
-            if (_recording || _openingMic) _recordingPanel(),
-            if (_dictation.hasDraft && !_recording)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                child:
-                    Text('文字已填入下方。可以先修改，确认后点「发送文字」。', style: AppText.footnote),
-              ),
-            if (_dictation.error != null)
-              SelectableText(_dictation.diagnostic, style: AppText.footnote),
-            if (_dictation.error case final String error)
-              Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  child: Text(error, style: AppText.footnote)),
-            Padding(
-                padding: const EdgeInsets.all(8),
-                child:
-                    Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  if (!state.onlineTeaching)
-                    IconButton(
-                        tooltip: '请大老师提示',
-                        onPressed: _canCompose ? () => _hint(state) : null,
-                        icon: const Icon(Icons.lightbulb_outline,
-                            color: AppColors.orange)),
-                  Expanded(
-                      child: TextField(
-                    key: const Key('teaching-input'),
-                    controller: _input,
-                    focusNode: _focus,
-                    readOnly: !_canCompose,
-                    minLines: 1,
-                    maxLines: 4,
-                    maxLength: 4000,
-                    textInputAction: TextInputAction.newline,
-                    style: AppText.callout,
-                    decoration: InputDecoration(
-                      filled: true,
-                      fillColor: AppColors.background,
-                      counterText: '',
-                      hintText: '给小知讲讲…',
-                      border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(18),
-                          borderSide: BorderSide.none),
-                    ),
-                  )),
-                  IconButton(
-                    tooltip: _boardOpen ? '收起手写输入' : '打开手写板',
-                    isSelected: _boardOpen,
-                    onPressed: _toggleBoard,
-                    icon: const Icon(Icons.draw_outlined),
-                    selectedIcon: const Icon(Icons.draw, color: AppColors.blue),
+    final attached = state.onlineTeaching && _boardFlow.current != null;
+    return SafeArea(
+      top: false,
+      child: AppContent(
+        width: AppLayout.reading,
+        padding: const EdgeInsets.fromLTRB(
+            AppSpace.md, AppSpace.sm, AppSpace.md, AppSpace.md),
+        child: Material(
+          color: AppColors.card,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.all(Radius.circular(AppRadius.panel)),
+            side: BorderSide(color: AppColors.separator),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (attached || quote != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        AppSpace.md, AppSpace.sm, AppSpace.md, 0),
+                    child: Column(children: [
+                      if (attached)
+                        _composerPreview(Icons.draw_outlined, '已确认板书', '取消附带',
+                            _thinking ? null : _boardFlow.discardConfirmation),
+                      if (quote != null)
+                        _composerPreview(
+                            Icons.reply_outlined,
+                            _summary(quote.text),
+                            '取消引用',
+                            !_canCompose
+                                ? null
+                                : () => setState(() => _quote = null)),
+                    ]),
+                  )
+                else if (_boardFlow.stale)
+                  const Padding(
+                    padding: EdgeInsets.all(AppSpace.md),
+                    child: Text('板书已有变化，请重新识别或手动核对。', style: AppText.footnote),
                   ),
-                  if (_dictation.isSupported && !_recording && !_openingMic)
-                    IconButton(
-                        tooltip: '开始录音',
-                        onPressed: _canCompose ? () => _record(state) : null,
-                        icon: const Icon(Icons.mic_none)),
-                  if (!_recording && !_openingMic)
-                    Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: ValueListenableBuilder<TextEditingValue>(
+                if (_recording || _openingMic) _recordingPanel(),
+                if (_dictation.hasDraft && !_recording)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        AppSpace.lg, AppSpace.sm, AppSpace.lg, 0),
+                    child: Text('已转成文字，可编辑后发送。', style: AppText.footnote),
+                  ),
+                if (_dictation.error case final String error)
+                  Padding(
+                    padding: const EdgeInsets.all(AppSpace.sm),
+                    child: AppNotice(
+                      error,
+                      error: true,
+                      action: _dictation.diagnostic.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '录音诊断',
+                              icon: const Icon(Icons.info_outline),
+                              onPressed: () => _showDiagnostic(
+                                  '录音诊断', _dictation.diagnostic),
+                            ),
+                    ),
+                  ),
+                TextField(
+                  key: const Key('teaching-input'),
+                  controller: _input,
+                  focusNode: _focus,
+                  readOnly: !_canCompose,
+                  minLines: 1,
+                  maxLines: 4,
+                  maxLength: 4000,
+                  textInputAction: TextInputAction.newline,
+                  style: AppText.body,
+                  decoration: const InputDecoration(
+                    filled: false,
+                    counterText: '',
+                    hintText: '给小知讲讲你的思路',
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.fromLTRB(
+                        AppSpace.lg, AppSpace.md, AppSpace.lg, AppSpace.xs),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.xs, vertical: AppSpace.xs),
+                  child: Row(children: [
+                    if (state.onlineTeaching)
+                      PopupMenuButton<String>(
+                        tooltip: '添加内容',
+                        icon: const Icon(Icons.add),
+                        enabled: _canCompose,
+                        onSelected: (item) => item == 'board'
+                            ? _toggleBoard()
+                            : _showReference(state),
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(value: 'board', child: Text('手写板书')),
+                          PopupMenuItem(
+                              value: 'reference', child: Text('查看原题与教案')),
+                        ],
+                      ),
+                    AppToolButton(
+                      label: _boardOpen ? '收起手写输入' : '打开手写板',
+                      icon: Icons.draw_outlined,
+                      selected: _boardOpen,
+                      onPressed: _toggleBoard,
+                      compact: true,
+                    ),
+                    if (state.onlineTeaching)
+                      _teachingTools(state)
+                    else
+                      AppToolButton(
+                          label: '请大老师提示',
+                          icon: Icons.lightbulb_outline,
+                          onPressed: _canCompose ? () => _hint(state) : null,
+                          compact: true),
+                    const Spacer(),
+                    if (_dictation.isSupported && !_recording && !_openingMic)
+                      AppToolButton(
+                          label: '开始录音',
+                          icon: Icons.mic_none,
+                          onPressed: _canCompose ? () => _record(state) : null,
+                          compact: true),
+                    if (!_recording && !_openingMic)
+                      ValueListenableBuilder<TextEditingValue>(
                         valueListenable: _input,
-                        builder: (context, input, child) => FilledButton(
-                          key: const Key('teaching-send'),
-                          onPressed: !_canCompose
-                              ? null
-                              : state.onlineTeaching &&
-                                      _boardFlow.current != null
-                                  ? () => _submitBoard(state)
-                                  : input.text.trim().isNotEmpty
-                                      ? () => _send(state, input.text, quote)
-                                      : null,
-                          child: Text(
-                              state.onlineTeaching && _boardFlow.current != null
-                                  ? '发送板书'
-                                  : '发送文字'),
+                        builder: (context, input, _) => Tooltip(
+                          message: attached ? '发送板书' : '发送文字',
+                          child: FilledButton(
+                            key: const Key('teaching-send'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size.square(44),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpace.md),
+                            ),
+                            onPressed: !_canCompose
+                                ? null
+                                : attached
+                                    ? () => _submitBoard(state)
+                                    : input.text.trim().isEmpty
+                                        ? null
+                                        : () => _send(state, input.text, quote),
+                            child: const Icon(Icons.arrow_upward, size: 20),
+                          ),
                         ),
                       ),
-                    ),
-                ])),
-          ])),
+                    const SizedBox(width: AppSpace.xs),
+                  ]),
+                ),
+              ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _composerPreview(
+          IconData icon, String text, String cancel, VoidCallback? onCancel) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: AppSpace.xs),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: AppColors.background,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: Row(children: [
+            const SizedBox(width: AppSpace.md),
+            Icon(icon, size: 17, color: AppColors.secondary),
+            const SizedBox(width: AppSpace.sm),
+            Expanded(
+                child: Text(text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppText.footnote)),
+            AppToolButton(
+                icon: Icons.close,
+                label: cancel,
+                onPressed: onCancel,
+                compact: true),
+          ]),
+        ),
+      );
+
+  void _showDiagnostic(String title, String details) {
+    showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(title),
+        content: SelectableText(details, style: AppText.footnote),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog), child: const Text('关闭')),
+        ],
+      ),
     );
   }
 
@@ -760,11 +848,8 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     final messages = state.messages;
     final indexed = {for (final m in messages) m.id: m};
     final failed = _failed;
-    final size = MediaQuery.sizeOf(context);
-    final showSide = !_boardOpen &&
-        _sideReference &&
-        size.width >= 850 &&
-        size.width > size.height;
+    final showSide =
+        !_boardOpen && _sideReference && AppLayout.isSplit(context);
     final mood = _recording
         ? TeachingMood.listening
         : _thinking
@@ -777,18 +862,42 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                     ? TeachingMood.failed
                     : TeachingMood.idle;
     return Scaffold(
+      backgroundColor: AppColors.card,
       appBar: AppBar(
-          title: Text(state.remoteTopic ?? '教授 $name',
-              maxLines: 1, overflow: TextOverflow.ellipsis),
-          actions: [
-            IconButton(
-                tooltip: '原题与教案',
-                onPressed: () => _showReference(state),
-                icon: const Icon(Icons.menu_book_outlined)),
-            TextButton(
-                onPressed: _canCompose ? () => _confirmFinish(state) : null,
-                child: const Text('结束')),
-          ]),
+        backgroundColor: AppColors.card,
+        title: Text(state.remoteTopic ?? state.point.title,
+            maxLines: 1, overflow: TextOverflow.ellipsis),
+        actions: [
+          AppToolButton(
+              label: '原题与教案',
+              icon: Icons.menu_book_outlined,
+              selected: showSide,
+              onPressed: () => _showReference(state)),
+          if (state.onlineTeaching)
+            AppToolButton(
+                label: '小知的知识状态',
+                icon: Icons.psychology_outlined,
+                onPressed: () => _showKnowledge(state)),
+          PopupMenuButton<String>(
+            tooltip: '更多讲题操作',
+            icon: const Icon(Icons.more_horiz),
+            onSelected: (action) {
+              if (action == 'finish') _confirmFinish(state);
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                  value: 'finish',
+                  enabled: _canCompose,
+                  child: const Text('结束')),
+            ],
+          ),
+          const SizedBox(width: AppSpace.xs),
+        ],
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(),
+        ),
+      ),
       body: HandwritingDock(
         document: _board,
         actions: (context) => _boardActions(context, state),
@@ -800,36 +909,43 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
             ? TeachingReference(load: _reference!)
             : null,
         chat: Column(children: [
-          TeachingMascot(
-              mood: mood, nickname: name, reduceMotion: _reduceMotion),
-          if (state.onlineTeaching)
-            KnowledgePanel(
-                load: state.loadKnowledge, messageCount: messages.length),
+          AppContent(
+            width: AppLayout.reading,
+            padding: const EdgeInsets.fromLTRB(
+                AppSpace.page, AppSpace.md, AppSpace.page, 0),
+            child: TeachingMascot(
+                mood: mood, nickname: name, reduceMotion: _reduceMotion),
+          ),
           Expanded(
               child: Center(
                   child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 820),
+                      constraints:
+                          const BoxConstraints(maxWidth: AppLayout.reading),
                       child: ListView.builder(
                         controller: _scroll,
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                        padding: const EdgeInsets.fromLTRB(AppSpace.page,
+                            AppSpace.lg, AppSpace.page, AppSpace.md),
                         itemCount: messages.length +
                             (failed != null || _thinking ? 1 : 0),
                         itemBuilder: (_, index) {
                           if (index >= messages.length) {
                             if (failed != null && !_thinking)
-                              return ListTile(
-                                title: Text(
-                                    failed.$1.isEmpty ? '手写板书' : failed.$1,
-                                    maxLines: 3,
-                                    overflow: TextOverflow.ellipsis),
-                                subtitle: Text(_error ?? '消息未发送成功，点此重试。'),
-                                trailing: const Icon(Icons.refresh),
+                              return SoftCard(
+                                color: AppColors.errorTint,
+                                padding: EdgeInsets.zero,
                                 onTap: () => _send(state, failed.$1, failed.$2,
                                     board: failed.$3, revision: failed.$4),
+                                child: ListTile(
+                                  title: Text(
+                                      failed.$1.isEmpty ? '手写板书' : failed.$1,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis),
+                                  subtitle: Text(_error ?? '消息未发送成功，点此重试。'),
+                                  trailing: const Icon(Icons.refresh,
+                                      color: AppColors.red),
+                                ),
                               );
-                            return const Padding(
-                                padding: EdgeInsets.all(10),
-                                child: Text('小知正在思考…'));
+                            return const SizedBox(height: AppSpace.sm);
                           }
                           final message = messages[index];
                           return _bubble(
@@ -837,11 +953,25 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                         },
                       )))),
           if (_error != null && failed == null)
-            Text(_error!, style: AppText.footnote),
+            AppContent(
+                width: AppLayout.reading,
+                child: AppNotice(_error!, error: true)),
           if (_playback.error case final String error)
-            Text(error, style: AppText.footnote),
-          if (_playback.diagnostic.isNotEmpty)
-            SelectableText(_playback.diagnostic, style: AppText.footnote),
+            AppContent(
+              width: AppLayout.reading,
+              child: AppNotice(
+                error,
+                error: true,
+                action: _playback.diagnostic.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '播放诊断',
+                        icon: const Icon(Icons.info_outline),
+                        onPressed: () =>
+                            _showDiagnostic('播放诊断', _playback.diagnostic),
+                      ),
+              ),
+            ),
           _composer(state),
         ]),
       ),
@@ -852,12 +982,11 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     final user = message.role == Role.user;
     final teacher = message.role == Role.teacher;
     final color = user
-        ? AppColors.blue
+        ? AppColors.brandTint
         : teacher
-            ? AppColors.orange.withValues(alpha: .12)
+            ? AppColors.warningTint
             : AppColors.card;
-    final textStyle =
-        AppText.callout.copyWith(color: user ? Colors.white : AppColors.label);
+    const textStyle = AppText.body;
     final selected = _playback.selected == message.id;
     final playing = selected && _playback.state == PlaybackState.playing;
     final paused = selected && _playback.state == PlaybackState.paused;
@@ -867,79 +996,96 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
           ? null
           : ValueKey('teaching-message-${message.id}'),
       alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-      child: GestureDetector(
-          onLongPress: () => _messageMenu(message),
-          child: Container(
-            constraints: BoxConstraints(
-                maxWidth:
-                    MediaQuery.sizeOf(context).width.clamp(0.0, 850.0) * .80),
-            margin: const EdgeInsets.symmetric(vertical: 5),
-            padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
-            decoration: BoxDecoration(
-                color: color, borderRadius: BorderRadius.circular(16)),
-            child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (teacher) Text('AI 大老师', style: AppText.caption),
-                  if (message.quoteId != null)
-                    Text(
-                        quoted == null
-                            ? '引用了先前消息'
-                            : '引用 · ${_summary(quoted.text)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: textStyle.copyWith(fontSize: 12)),
-                  if (message.hasBoard &&
-                      state.api != null &&
-                      state.remoteSessionId != null)
-                    BoardAttachment(
-                      key: ValueKey(message.id),
-                      api: state.api!,
-                      session: state.remoteSessionId!,
-                      message: message.id!,
-                      text: message.text,
-                      style: textStyle,
-                      onCopy: _copyBoard,
-                    )
-                  else
-                    RichMessage(message.text, style: textStyle),
-                  if (message.speakable)
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton(
-                        tooltip: loading
-                            ? '正在合成语音'
-                            : playing
-                                ? '暂停'
-                                : paused
-                                    ? '继续'
-                                    : '播放',
-                        onPressed: _recording || loading
-                            ? null
-                            : playing
-                                ? _playback.pause
-                                : paused
-                                    ? _playback.resume
-                                    : () => _speak(state, message),
-                        icon: Icon(playing
-                            ? Icons.pause_circle_outline
-                            : Icons.play_circle_outline),
-                      ),
-                      if (selected)
-                        IconButton(
-                            tooltip: '停止',
-                            onPressed: _playback.stop,
-                            icon: const Icon(Icons.stop_circle_outlined)),
-                      if (selected && !loading)
-                        IconButton(
-                            tooltip: '重新播放',
-                            onPressed: _recording
-                                ? null
-                                : () => _speak(state, message),
-                            icon: const Icon(Icons.replay)),
+      child: LayoutBuilder(
+          builder: (context, bounds) => GestureDetector(
+              onLongPress: () => _messageMenu(message),
+              child: Container(
+                constraints: BoxConstraints(
+                    maxWidth: bounds.maxWidth * (user ? .86 : 1)),
+                margin: const EdgeInsets.only(bottom: AppSpace.lg),
+                padding: user || teacher
+                    ? const EdgeInsets.all(AppSpace.md)
+                    : const EdgeInsets.symmetric(vertical: AppSpace.xs),
+                decoration: BoxDecoration(
+                    color: color,
+                    borderRadius: BorderRadius.circular(AppRadius.panel)),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (teacher) Text('AI 大老师', style: AppText.caption),
+                      if (message.quoteId != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpace.sm),
+                          child: Text(
+                              quoted == null
+                                  ? '引用了先前消息'
+                                  : '引用 · ${_summary(quoted.text)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppText.footnote),
+                        ),
+                      if (message.hasBoard &&
+                          state.api != null &&
+                          state.remoteSessionId != null)
+                        BoardAttachment(
+                          key: ValueKey(message.id),
+                          api: state.api!,
+                          session: state.remoteSessionId!,
+                          message: message.id!,
+                          text: message.text,
+                          style: textStyle,
+                          onCopy: _copyBoard,
+                        )
+                      else
+                        RichMessage(message.text, style: textStyle),
+                      if (!user)
+                        Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              if (message.speakable)
+                                AppToolButton(
+                                  label: loading
+                                      ? '正在合成语音'
+                                      : playing
+                                          ? '暂停'
+                                          : paused
+                                              ? '继续'
+                                              : '播放',
+                                  onPressed: _recording || loading
+                                      ? null
+                                      : playing
+                                          ? _playback.pause
+                                          : paused
+                                              ? _playback.resume
+                                              : () => _speak(state, message),
+                                  icon: playing
+                                      ? Icons.pause
+                                      : Icons.play_arrow_outlined,
+                                  compact: true,
+                                ),
+                              if (message.speakable && selected)
+                                AppToolButton(
+                                    label: '停止',
+                                    onPressed: _playback.stop,
+                                    icon: Icons.stop_circle_outlined,
+                                    compact: true),
+                              if (message.speakable && selected && !loading)
+                                AppToolButton(
+                                    label: '重新播放',
+                                    onPressed: _recording
+                                        ? null
+                                        : () => _speak(state, message),
+                                    icon: Icons.replay,
+                                    compact: true),
+                              AppToolButton(
+                                  label: '消息操作',
+                                  onPressed: () => _messageMenu(message),
+                                  icon: Icons.more_horiz,
+                                  compact: true),
+                            ]),
                     ]),
-                ]),
-          )),
+              ))),
     );
   }
 }

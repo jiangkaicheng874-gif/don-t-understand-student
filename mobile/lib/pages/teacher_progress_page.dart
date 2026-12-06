@@ -78,60 +78,63 @@ class _TeacherProgressPageState extends State<TeacherProgressPage> {
             final done = rows.where((r) => r.status == 'completed').length;
             final started = rows.where((r) => r.status != 'not_started').length;
 
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-              children: [
-                SoftCard(
-                  padding: const EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(widget.title,
-                          style: AppText.headline.copyWith(fontSize: 17)),
-                      const SizedBox(height: 6),
-                      Text('${rows.length} 名学生 · $started 人已开始 · $done 人已完成',
-                          style: AppText.footnote),
-                      const SizedBox(height: 16),
-                      SoftProgress(
-                          value: rows.isEmpty ? 0 : done / rows.length,
-                          color: AppColors.green),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const SectionHeader('学生名单'),
-                if (rows.isEmpty)
-                  const SoftCard(
-                      child: Text('这个班还没有学生。', style: AppText.callout))
-                else
-                  InsetGroup(
-                    children: [
-                      for (final r in rows)
-                        GroupRow(
-                          leading: CircleAvatar(
-                            radius: 16,
-                            backgroundColor:
-                                _color(r.status).withValues(alpha: 0.14),
-                            child: Text(
-                              r.displayName.isEmpty
-                                  ? '?'
-                                  : r.displayName.substring(0, 1),
-                              style: AppText.caption.copyWith(
-                                  color: _color(r.status),
-                                  fontWeight: FontWeight.w700),
+            return AppContent(
+                width: AppLayout.reading,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+                  children: [
+                    SoftCard(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(widget.title,
+                              style: AppText.headline.copyWith(fontSize: 17)),
+                          const SizedBox(height: 6),
+                          Text(
+                              '${rows.length} 名学生 · $started 人已开始 · $done 人已完成',
+                              style: AppText.footnote),
+                          const SizedBox(height: 16),
+                          SoftProgress(
+                              value: rows.isEmpty ? 0 : done / rows.length,
+                              color: AppColors.green),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const SectionHeader('学生名单'),
+                    if (rows.isEmpty)
+                      const SoftCard(
+                          child: Text('这个班还没有学生。', style: AppText.callout))
+                    else
+                      InsetGroup(
+                        children: [
+                          for (final r in rows)
+                            GroupRow(
+                              leading: CircleAvatar(
+                                radius: 16,
+                                backgroundColor:
+                                    _color(r.status).withValues(alpha: 0.14),
+                                child: Text(
+                                  r.displayName.isEmpty
+                                      ? '?'
+                                      : r.displayName.substring(0, 1),
+                                  style: AppText.caption.copyWith(
+                                      color: _color(r.status),
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                              title: r.displayName,
+                              subtitle: r.planUpdatedAt == null
+                                  ? null
+                                  : '${r.planUpdatedAt!.month}月${r.planUpdatedAt!.day}日 改过教案',
+                              trailing:
+                                  Pill(r.statusLabel, color: _color(r.status)),
                             ),
-                          ),
-                          title: r.displayName,
-                          subtitle: r.planUpdatedAt == null
-                              ? null
-                              : '${r.planUpdatedAt!.month}月${r.planUpdatedAt!.day}日 改过教案',
-                          trailing:
-                              Pill(r.statusLabel, color: _color(r.status)),
-                        ),
-                    ],
-                  ),
-              ],
-            );
+                        ],
+                      ),
+                  ],
+                ));
           },
         ),
       ),

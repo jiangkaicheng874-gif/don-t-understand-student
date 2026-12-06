@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
+import '../../widgets/common.dart';
 import 'ink_document.dart';
 
 class HandwritingPanel extends StatelessWidget {
@@ -93,64 +94,79 @@ class HandwritingPanel extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(height: 1),
+          const Divider(),
           ListenableBuilder(
             listenable: document.toolsChanged,
-            builder: (context, _) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Row(
-                children: [
-                  IconButton(
-                    tooltip: '画笔',
-                    isSelected: document.tool == InkTool.pen,
-                    onPressed: () => document.selectTool(InkTool.pen),
-                    icon: const Icon(Icons.edit_outlined),
-                    selectedIcon: const Icon(Icons.edit, color: AppColors.blue),
-                  ),
-                  IconButton(
-                    tooltip: '橡皮擦（整笔擦除）',
-                    isSelected: document.tool == InkTool.eraser,
-                    onPressed: () => document.selectTool(InkTool.eraser),
-                    icon: const Icon(Icons.auto_fix_normal),
-                    selectedIcon: const Icon(Icons.auto_fix_normal,
-                        color: AppColors.blue),
-                  ),
-                  if (actions != null) actions!(context),
+            builder: (context, _) => Column(children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpace.sm),
+                child: Row(children: [
+                  AppToolButton(
+                      label: '画笔',
+                      icon: Icons.edit_outlined,
+                      selected: document.tool == InkTool.pen,
+                      onPressed: () => document.selectTool(InkTool.pen),
+                      compact: true),
+                  AppToolButton(
+                      label: '橡皮擦（整笔擦除）',
+                      icon: Icons.auto_fix_normal,
+                      selected: document.tool == InkTool.eraser,
+                      onPressed: () => document.selectTool(InkTool.eraser),
+                      compact: true),
+                  AppToolButton(
+                      label: '撤销',
+                      icon: Icons.undo,
+                      onPressed: document.canUndo ? document.undo : null,
+                      compact: true),
+                  AppToolButton(
+                      label: '恢复',
+                      icon: Icons.redo,
+                      onPressed: document.canRedo ? document.redo : null,
+                      compact: true),
+                  const SizedBox(
+                      height: 24, child: VerticalDivider(width: AppSpace.lg)),
                   _colors(),
                   _widths(),
-                  IconButton(
-                    tooltip: '撤销',
-                    onPressed: document.canUndo ? document.undo : null,
-                    icon: const Icon(Icons.undo),
-                  ),
-                  IconButton(
-                    tooltip: '恢复',
-                    onPressed: document.canRedo ? document.redo : null,
-                    icon: const Icon(Icons.redo),
-                  ),
-                  PopupMenuButton<bool>(
-                    tooltip: '书写方式',
-                    initialValue: document.penOnly,
-                    onSelected: document.setPenOnly,
-                    icon: Icon(document.penOnly
-                        ? Icons.draw_outlined
-                        : Icons.touch_app_outlined),
-                    itemBuilder: (context) => const [
-                      PopupMenuItem(value: false, child: Text('触控笔与手指均可书写')),
-                      PopupMenuItem(value: true, child: Text('仅触控笔书写')),
+                  PopupMenuButton<String>(
+                    tooltip: '板书设置',
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: (action) {
+                      if (action == 'clear') {
+                        _confirmClear(context);
+                      } else {
+                        document.setPenOnly(action == 'pen');
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      CheckedPopupMenuItem(
+                          value: 'any',
+                          checked: !document.penOnly,
+                          child: const Text('触控笔与手指均可书写')),
+                      CheckedPopupMenuItem(
+                          value: 'pen',
+                          checked: document.penOnly,
+                          child: const Text('仅触控笔书写')),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                          value: 'clear',
+                          enabled: document.strokes.isNotEmpty,
+                          child: const Text('清空画布')),
                     ],
                   ),
-                  IconButton(
-                    tooltip: '清空画布',
-                    onPressed: document.strokes.isEmpty
-                        ? null
-                        : () => _confirmClear(context),
-                    icon: const Icon(Icons.delete_outline),
-                  ),
-                ],
+                ]),
               ),
-            ),
+              if (actions != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.fromLTRB(
+                        AppSpace.sm, 0, AppSpace.sm, AppSpace.xs),
+                    child: actions!(context),
+                  ),
+                ),
+            ]),
           ),
           Expanded(
             child: Padding(
@@ -193,10 +209,10 @@ class HandwritingPanel extends StatelessWidget {
         icon: Icon(Icons.circle, size: 19, color: document.color),
         itemBuilder: (context) => [
           for (final item in const [
-            (Color(0xff151b23), '黑色'),
-            (Color(0xff1669cf), '蓝色'),
-            (Color(0xffcf263b), '红色'),
-            (Color(0xff137947), '绿色'),
+            (AppColors.ink, '黑色'),
+            (AppColors.inkBlue, '蓝色'),
+            (AppColors.inkRed, '红色'),
+            (AppColors.inkGreen, '绿色'),
           ])
             PopupMenuItem(
               value: item.$1,
@@ -235,14 +251,14 @@ class _InkPainter extends CustomPainter {
     final rect = Offset.zero & size;
     const surface = Color(0xfffbfdff);
     final border = Paint()
-      ..color = const Color(0xffdbe5ef)
+      ..color = AppColors.separator
       ..style = PaintingStyle.stroke
       ..strokeWidth = 3;
     canvas.save();
     canvas.clipRect(rect);
     canvas.drawRect(rect, Paint()..color = surface);
     final guides = Paint()
-      ..color = const Color(0xffeaf0f7)
+      ..color = AppColors.neutralTint
       ..strokeWidth = 1.4;
     for (var y = 48.0; y < size.height; y += 48) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), guides);

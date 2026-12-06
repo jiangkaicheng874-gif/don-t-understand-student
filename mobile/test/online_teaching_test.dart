@@ -187,8 +187,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('确认'));
     await tester.pumpAndSettle();
-    await _eventually(
-        tester, () => find.text('当前消息附带已确认板书').evaluate().isNotEmpty);
+    await _eventually(tester, () => find.text('已确认板书').evaluate().isNotEmpty);
     expect(state.messages.where((message) => message.hasBoard), isEmpty);
     final input = find.byKey(const Key('teaching-input'));
     await tester.enterText(input, '我来考考你，请复述板书原式。');
@@ -270,6 +269,8 @@ void main() {
       expect(bubble, findsOneWidget);
       debugPrint('线上界面第 $turn 轮：${serverReply.text}');
     }
+    await tester.tap(find.byTooltip('更多讲题操作'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('结束'));
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
@@ -308,14 +309,15 @@ void main() {
       await tester.tap(find.text('开始教学'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
-    await _eventually(tester, () => find.text('小知的知识状态').evaluate().isNotEmpty);
+    await _eventually(
+        tester, () => find.byTooltip('小知的知识状态').evaluate().isNotEmpty);
     await tester.runAsync(() async {
-      await tester.tap(find.text('小知的知识状态'));
+      await tester.tap(find.byTooltip('小知的知识状态'));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _eventually(tester, () => find.text('初始知识').evaluate().isNotEmpty);
     expect(find.textContaining('教学目标覆盖 0/'), findsOneWidget);
-    await tester.tap(find.text('小知的知识状态'));
+    Navigator.of(tester.element(find.text('小知的知识状态'))).pop();
     await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await _send(tester, '你自己做一下：容量为 5，front = rear = 2 且题设约定空队时两者相等。现在空吗？');
