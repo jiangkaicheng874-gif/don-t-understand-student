@@ -1,11 +1,133 @@
+import 'dart:math';
+
 import 'package:flutter/widgets.dart';
 
 import '../data/mock_data.dart';
+import '../data/teaching_api.dart';
 import '../models/models.dart';
 
 /// 全局状态：AI 同学的连续知识状态 + 当前教学会话。
 /// 未来可将规则引擎替换为后端 / 大模型接口。
 class AppState extends ChangeNotifier {
+  AppState({this.api});
+
+  final TeachingApi? api;
+  bool get onlineTeaching => api != null;
+  String? evaluationText;
+  bool _disposed = false;
+  int? _remoteSession;
+  String? remoteTopic;
+  (String, String, String, String)? _pendingPractice;
+  (String, String)? _pendingTurn;
+  String? _pendingHint;
+
+  String _requestId() {
+    final random = Random.secure();
+    return List.generate(
+            16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+  }
+
+  void _mergeRemote(List rows, {bool replace = false}) {
+    final incoming = rows
+        .map((row) => ChatMessage(
+              Role.values.byName(row['role'] as String),
+              row['text'] as String,
+              id: row['id'] as int,
+            ))
+        .toList();
+    if (replace) messages.clear();
+    final existing = {for (final message in messages) message.id};
+    messages.addAll(incoming.where((message) => existing.add(message.id)));
+    hintsUsed =
+        messages.where((message) => message.role == Role.teacher).length;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> startRemoteSession(String outline,
+      {int? assignmentId, String? topic}) async {
+    final service = api!;
+    final assignment = assignmentId ?? await service.assignmentFor(point.id);
+    await service.savePlan(assignment, outline);
+    final session = await service.start(assignment, basis.name);
+    await _resumeRemote(session, topic ?? point.title);
+  }
+
+  Future<void> startPractice(String topic, String requirements) async {
+    final selected = basis.name;
+    if (_pendingPractice
+        case (
+          final String oldTopic,
+          final String oldRequirements,
+          final String oldBasis,
+          _
+        )
+        when (oldTopic, oldRequirements, oldBasis) !=
+            (topic, requirements, selected)) {
+      _pendingPractice = null;
+    }
+    _pendingPractice ??= (topic, requirements, selected, _requestId());
+    final session = await api!
+        .startPractice(topic, requirements, selected, _pendingPractice!.$4);
+    await _resumeRemote(session, topic);
+    _pendingPractice = null;
+  }
+
+  Future<Map?> loadKnowledge({bool initialize = false}) =>
+      api!.knowledge(_remoteSession!, initialize: initialize);
+
+  Future<void> _resumeRemote(int session, String topic) async {
+    final history = await api!.history(session);
+    remoteTopic = topic;
+    if (_remoteSession != session) {
+      _pendingTurn = null;
+      _pendingHint = null;
+    }
+    _remoteSession = session;
+    evaluationText = null;
+    sessionActive = true;
+    _mergeRemote(history, replace: true);
+  }
+
+  Future<void> sendRemote(String text) async {
+    final service = api!;
+    final session = _remoteSession!;
+    if (_pendingTurn?.$1 != text) _pendingTurn = (text, _requestId());
+    try {
+      _mergeRemote(await service.send(session, _pendingTurn!.$2, text));
+      _pendingTurn = null;
+    } on TeachingApiError catch (error) {
+      if (error.code == 'session_changed') {
+        _mergeRemote(await service.history(session), replace: true);
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> hintRemote() async {
+    _pendingHint ??= _requestId();
+    _mergeRemote([await api!.hint(_remoteSession!, _pendingHint!)]);
+    _pendingHint = null;
+  }
+
+  Future<void> finishRemote() async {
+    await api!.finish(_remoteSession!);
+    sessionActive = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> fetchRemoteEvaluation() async {
+    evaluationText = await api!.evaluation(_remoteSession!);
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    api?.close();
+    super.dispose();
+  }
+
   final KnowledgePoint point = demoPoint;
   final String studentName = '小知';
 
@@ -21,10 +143,13 @@ class AppState extends ChangeNotifier {
 
   // ---- AI 同学：跨会话保留 ----
   int exp = 35;
-  final Map<String, double> mastery = {for (final c in demoConcepts) c.key: 0.1};
+  final Map<String, double> mastery = {
+    for (final c in demoConcepts) c.key: 0.1
+  };
   final List<String> openQuestions = ['为什么要除以 n−1 求样本方差？'];
   final List<TeachingRecord> history = [
-    const TeachingRecord(title: '期望与方差', date: '11月20日', covered: 3, total: 4, hintsUsed: 1),
+    const TeachingRecord(
+        title: '期望与方差', date: '11月20日', covered: 3, total: 4, hintsUsed: 1),
   ];
   int? lastExamScore;
 
@@ -35,12 +160,24 @@ class AppState extends ChangeNotifier {
   int hintsUsed = 0;
   bool sessionActive = false;
   bool studentTyping = false;
+
+  /// 本次讲题开始时间与上一次讲题时长（分钟），用于首页「今日教学」
+  DateTime? sessionStartedAt;
+  int lastSessionMinutes = 0;
+
+  /// 当前正在处理的作业（用于从报告页进入测验）
+  int? currentAssignmentId;
   int? userTestScore;
   final List<String> flaggedMisconceptions = [];
 
   int get level => exp ~/ 100 + 1;
   double get levelProgress => (exp % 100) / 100;
-  double get averageMastery => mastery.values.fold(0.0, (a, b) => a + b) / mastery.length;
+
+  /// 讲题进行中已用时（分钟）
+  int get sessionElapsedMinutes =>
+      sessionStartedAt == null ? 0 : DateTime.now().difference(sessionStartedAt!).inMinutes;
+  double get averageMastery =>
+      mastery.values.fold(0.0, (a, b) => a + b) / mastery.length;
   bool get allCovered => covered.length == demoConcepts.length;
 
   String get studentStatus {
@@ -71,7 +208,9 @@ class AppState extends ChangeNotifier {
     hintsUsed = 0;
     userTestScore = null;
     sessionActive = true;
-    messages.add(ChatMessage(Role.student, '老师好！今天想听你讲：${point.question} 我先听你讲，不懂的我会问你哦。'));
+    sessionStartedAt = DateTime.now();
+    messages.add(ChatMessage(
+        Role.student, '老师好！今天想听你讲：${point.question} 我先听你讲，不懂的我会问你哦。'));
     notifyListeners();
   }
 
@@ -90,7 +229,8 @@ class AppState extends ChangeNotifier {
       if (!flaggedMisconceptions.contains(point.misconceptions.first)) {
         flaggedMisconceptions.add(point.misconceptions.first);
       }
-      messages.add(ChatMessage(Role.student, '咦？可是题目问的是“不一定独立”呀，你这样说我有点糊涂了……能解释一下为什么吗？'));
+      messages.add(ChatMessage(
+          Role.student, '咦？可是题目问的是“不一定独立”呀，你这样说我有点糊涂了……能解释一下为什么吗？'));
       notifyListeners();
       return;
     }
@@ -102,7 +242,8 @@ class AppState extends ChangeNotifier {
     }
 
     final found = demoConcepts
-        .where((c) => !covered.contains(c.key) && c.keywords.any(lower.contains))
+        .where(
+            (c) => !covered.contains(c.key) && c.keywords.any(lower.contains))
         .toList();
     for (final c in found) {
       covered.add(c.key);
@@ -111,11 +252,14 @@ class AppState extends ChangeNotifier {
     }
 
     if (allCovered) {
-      messages.add(ChatMessage(Role.student, '我好像全明白了！协方差为零只说明没有线性相关，独立要求整个分布可分解。你可以结束教学查看报告了。'));
+      messages.add(ChatMessage(
+          Role.student, '我好像全明白了！协方差为零只说明没有线性相关，独立要求整个分布可分解。你可以结束教学查看报告了。'));
     } else if (found.isNotEmpty) {
-      messages.add(ChatMessage(Role.student, '${found.first.ack} ${nextConcept!.followUp}'));
+      messages.add(ChatMessage(
+          Role.student, '${found.first.ack} ${nextConcept!.followUp}'));
     } else {
-      messages.add(ChatMessage(Role.student, '你讲的我记下了，不过我还是有点困惑：${nextConcept!.followUp}'));
+      messages.add(ChatMessage(
+          Role.student, '你讲的我记下了，不过我还是有点困惑：${nextConcept!.followUp}'));
     }
     notifyListeners();
   }
@@ -134,6 +278,11 @@ class AppState extends ChangeNotifier {
   void endSession() {
     if (!sessionActive) return;
     sessionActive = false;
+    final started = sessionStartedAt;
+    if (started != null) {
+      lastSessionMinutes = DateTime.now().difference(started).inMinutes;
+      sessionStartedAt = null;
+    }
     for (final c in demoConcepts) {
       if (!covered.contains(c.key)) {
         final q = c.followUp;
@@ -155,7 +304,8 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
-  List<Concept> get gaps => demoConcepts.where((c) => !covered.contains(c.key)).toList();
+  List<Concept> get gaps =>
+      demoConcepts.where((c) => !covered.contains(c.key)).toList();
 
   void submitUserTest(int score) {
     userTestScore = score;
@@ -172,7 +322,8 @@ class AppState extends ChangeNotifier {
 }
 
 class AppScope extends InheritedNotifier<AppState> {
-  const AppScope({super.key, required AppState state, required super.child}) : super(notifier: state);
+  const AppScope({super.key, required AppState state, required super.child})
+      : super(notifier: state);
 
   static AppState of(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<AppScope>()!.notifier!;

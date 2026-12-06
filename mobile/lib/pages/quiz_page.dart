@@ -1,115 +1,308 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import '../state/app_state.dart';
+import '../data/api_client.dart';
+import '../data/api_models.dart';
+import '../data/repository.dart';
+import '../state/auth_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
-class _Q {
-  const _Q(this.question, this.options, this.answer, this.explain);
-  final String question;
-  final List<String> options;
-  final int answer;
-  final String explain;
-}
-
-const _questions = [
-  _Q('Cov(X,Y)=0 意味着什么？', ['X 与 Y 独立', 'E(XY)=E(X)E(Y)', 'X 与 Y 没有任何关系'], 1, '协方差为零只是关于期望的等式。'),
-  _Q('X 在 {−1,0,1} 上均匀分布，Y=X²，则：', ['Cov=0 且独立', 'Cov≠0', 'Cov=0 但不独立'], 2, 'E(XY)=E(X³)=0=E(X)E(Y)，但 Y 由 X 决定。'),
-  _Q('以下哪种情形下，不相关等价于独立？', ['X、Y 各自服从正态分布', '(X,Y) 服从联合正态分布', '任何连续分布'], 1, '必须是联合正态，仅边缘正态不够。'),
-];
-
-/// 用户独立测试：只评估用户本人的掌握，不提供提示
+/// 独立测验：题目与判分全部来自后端
+/// GET /assignments/{id}/quiz、POST .../quiz/start、POST .../quiz/submit
 class QuizPage extends StatefulWidget {
-  const QuizPage({super.key});
+  const QuizPage({super.key, required this.assignmentId, this.title});
+
+  final int assignmentId;
+  final String? title;
 
   @override
   State<QuizPage> createState() => _QuizPageState();
 }
 
 class _QuizPageState extends State<QuizPage> {
+  bool _ready = false;
+  bool _loading = true;
+  bool _submitting = false;
+  String? _error;
+  ApiQuizState? _quiz;
+  ApiQuizAttempt? _result;
   final Map<int, int> _picked = {};
-  bool _submitted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_ready) {
+      _ready = true;
+      _load();
+    }
+  }
+
+  Repository get _repo => Repository(AuthScope.of(context).api);
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final repo = _repo;
+      final existing = await repo.quiz(widget.assignmentId);
+      final ApiQuizState loaded;
+      if (existing == null || existing.isEmpty) {
+        loaded = await repo.startQuiz(widget.assignmentId);
+      } else {
+        loaded = existing;
+      }
+      if (!mounted) return;
+      setState(() {
+        _quiz = loaded;
+        final attempt = loaded.attempt;
+        _result = (attempt != null && attempt.isCompleted) ? attempt : null;
+        _loading = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = _friendly(e);
+        _loading = false;
+      });
+    }
+  }
+
+  String _friendly(ApiException e) => switch (e.code) {
+        'learning_incomplete' => '先把这次作业讲完，才能开始独立测验。',
+        'quiz_unavailable' => '老师还没有给这次作业配置题目。',
+        'quiz_completed' => '这次测验已经提交过了。',
+        'group_not_assigned' => '还在等老师分组，暂时不能开始。',
+        'wrong_learning_mode' => '你的学习组别和这个入口不匹配，去作业详情页看看。',
+        _ => e.message,
+      };
+
+  Future<void> _submit() async {
+    final quiz = _quiz;
+    if (quiz == null || _picked.length != quiz.questions.length) return;
+    setState(() => _submitting = true);
+    try {
+      final attempt = await _repo.submitQuiz(widget.assignmentId, _picked);
+      if (!mounted) return;
+      setState(() {
+        _result = attempt;
+        _submitting = false;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(_friendly(e))));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _submitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('提交失败：$e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final s = AppScope.of(context);
-    final correct = _picked.entries.where((e) => _questions[e.key].answer == e.value).length;
     return Scaffold(
-      appBar: AppBar(title: const Text('独立测试')),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
-          children: [
-            const Text('本测试只评估你自己，结果不会影响小知。', style: AppText.footnote),
-            for (var i = 0; i < _questions.length; i++) ...[
-              SectionHeader('第 ${i + 1} 题'),
-              SoftCard(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(_questions[i].question, style: AppText.headline),
-                  const SizedBox(height: 8),
-                  for (var j = 0; j < _questions[i].options.length; j++)
-                    _Option(
-                      text: _questions[i].options[j],
-                      selected: _picked[i] == j,
-                      state: !_submitted ? null : (j == _questions[i].answer ? true : (_picked[i] == j ? false : null)),
-                      onTap: _submitted ? null : () => setState(() => _picked[i] = j),
-                    ),
-                  if (_submitted) Padding(padding: const EdgeInsets.only(top: 6), child: Text(_questions[i].explain, style: AppText.footnote)),
-                ]),
+      backgroundColor: AppColors.background,
+      appBar: AppBar(title: const Text('独立测验')),
+      body: SafeArea(child: _body()),
+    );
+  }
+
+  Widget _body() {
+    if (_loading) {
+      return const Center(child: CupertinoActivityIndicator(radius: 12));
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const IconTile(CupertinoIcons.exclamationmark_circle_fill, color: AppColors.orange, size: 56),
+              const SizedBox(height: 16),
+              Text(_error!, style: AppText.callout, textAlign: TextAlign.center),
+              const SizedBox(height: 20),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  TextButton(onPressed: () => Navigator.pop(context), child: const Text('返回')),
+                  const SizedBox(width: 12),
+                  FilledButton(onPressed: _load, child: const Text('重试')),
+                ],
               ),
             ],
-            const SizedBox(height: 24),
-            if (_submitted)
-              SoftCard(
-                color: AppColors.green.withValues(alpha: 0.1),
-                child: Text('得分 ${(correct / _questions.length * 100).round()} 分（答对 $correct/${_questions.length}）', style: AppText.headline),
-              ),
-            const SizedBox(height: 12),
-            PrimaryButton(
-              label: _submitted ? '返回报告' : '提交答案',
-              onPressed: _picked.length < _questions.length && !_submitted
-                  ? null
-                  : () {
-                      if (_submitted) {
-                        Navigator.pop(context);
-                      } else {
-                        setState(() => _submitted = true);
-                        s.submitUserTest((correct / _questions.length * 100).round());
-                      }
-                    },
-            ),
-          ],
+          ),
         ),
-      ),
+      );
+    }
+
+    final result = _result;
+    if (result != null && result.isCompleted) {
+      return _ResultView(attempt: result, title: widget.title);
+    }
+
+    final quiz = _quiz;
+    if (quiz == null || quiz.questions.isEmpty) {
+      return const Center(child: Text('这份测验没有题目。', style: AppText.callout));
+    }
+
+    final answered = _picked.length;
+    final total = quiz.questions.length;
+
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+            children: [
+              SoftCard(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(widget.title ?? '独立测验', style: AppText.headline.copyWith(fontSize: 17)),
+                    const SizedBox(height: 6),
+                    const Text('只考你自己，不提供任何提示。提交后不能修改。', style: AppText.footnote),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(child: SoftProgress(value: total == 0 ? 0 : answered / total)),
+                        const SizedBox(width: 12),
+                        Text('$answered / $total', style: AppText.caption),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              for (var i = 0; i < quiz.questions.length; i++) ...[
+                SectionHeader('第 ${i + 1} 题'),
+                SoftCard(
+                  padding: const EdgeInsets.all(18),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(quiz.questions[i].prompt, style: AppText.body.copyWith(height: 1.55)),
+                      const SizedBox(height: 12),
+                      for (var j = 0; j < quiz.questions[i].options.length; j++)
+                        _Option(
+                          text: quiz.questions[i].options[j],
+                          selected: _picked[quiz.questions[i].id] == j,
+                          onTap: () => setState(() => _picked[quiz.questions[i].id] = j),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Container(
+          color: AppColors.card,
+          padding: EdgeInsets.fromLTRB(20, 12, 20, 12 + MediaQuery.paddingOf(context).bottom),
+          child: PrimaryButton(
+            label: answered < total ? '还有 ${total - answered} 题没答' : (_submitting ? '提交中…' : '提交答案'),
+            onPressed: (answered < total || _submitting) ? null : _submit,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ResultView extends StatelessWidget {
+  const _ResultView({required this.attempt, this.title});
+
+  final ApiQuizAttempt attempt;
+  final String? title;
+
+  @override
+  Widget build(BuildContext context) {
+    final score = attempt.score;
+    final color = score >= 80 ? AppColors.green : (score >= 60 ? AppColors.orange : AppColors.red);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+      children: [
+        SoftCard(
+          padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 24),
+          child: Column(
+            children: [
+              Text('$score', style: AppText.largeTitle.copyWith(fontSize: 64, color: color)),
+              const SizedBox(height: 4),
+              Text('答对 ${attempt.correctCount} / ${attempt.questionCount} 题', style: AppText.callout),
+              if (attempt.durationSeconds != null) ...[
+                const SizedBox(height: 6),
+                Text('用时 ${attempt.durationSeconds} 秒', style: AppText.footnote),
+              ],
+              const SizedBox(height: 16),
+              Text(
+                score >= 80 ? '讲得不错，掌握得挺牢。' : (score >= 60 ? '及格了，还有几个知识点要补。' : '建议回去再讲一遍，重点看理解漏洞。'),
+                style: AppText.footnote,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        SoftCard(
+          padding: const EdgeInsets.all(18),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const IconTile(CupertinoIcons.info_circle_fill, color: AppColors.blue, size: 36),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title == null ? '测验成绩已保存到后端，换设备登录也能看到。' : '「$title」的成绩已保存到后端。',
+                  style: AppText.footnote.copyWith(height: 1.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 24),
+        PrimaryButton(label: '返回', onPressed: () => Navigator.pop(context)),
+      ],
     );
   }
 }
 
 class _Option extends StatelessWidget {
-  const _Option({required this.text, required this.selected, required this.state, required this.onTap});
+  const _Option({required this.text, required this.selected, required this.onTap});
 
   final String text;
   final bool selected;
-  final bool? state;
-  final VoidCallback? onTap;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final color = state == true ? AppColors.green : (state == false ? AppColors.red : (selected ? AppColors.blue : AppColors.separator));
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: 10),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(12),
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 160),
           width: double.infinity,
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
-            border: Border.all(color: color, width: selected || state != null ? 2 : 1),
+            color: selected ? AppColors.blue.withValues(alpha: 0.08) : Colors.transparent,
+            border: Border.all(color: selected ? AppColors.blue : AppColors.separator, width: selected ? 1.8 : 1),
             borderRadius: BorderRadius.circular(12),
           ),
-          child: Text(text, style: AppText.callout),
+          child: Row(
+            children: [
+              Icon(
+                selected ? CupertinoIcons.checkmark_circle_fill : CupertinoIcons.circle,
+                size: 18,
+                color: selected ? AppColors.blue : AppColors.secondary,
+              ),
+              const SizedBox(width: 10),
+              Expanded(child: Text(text, style: AppText.callout)),
+            ],
+          ),
         ),
       ),
     );
