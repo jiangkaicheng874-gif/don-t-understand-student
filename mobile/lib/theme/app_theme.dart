@@ -130,7 +130,7 @@ const SystemUiOverlayStyle appOverlayStyle = SystemUiOverlayStyle(
 );
 
 class AppTheme {
-  static ThemeData light() {
+  static ThemeData light({List<String>? fontFallback}) {
     const control = RoundedRectangleBorder(
       borderRadius: BorderRadius.all(Radius.circular(AppRadius.control)),
     );
@@ -168,6 +168,7 @@ class AppTheme {
 
     return ThemeData(
       useMaterial3: true,
+      fontFamilyFallback: fontFallback,
       colorScheme: scheme,
       scaffoldBackgroundColor: AppColors.background,
       dividerColor: AppColors.separator,

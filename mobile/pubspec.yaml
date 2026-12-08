@@ -9,6 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  http: ^1.6.0
   cupertino_icons: ^1.0.8
   shared_preferences: ^2.3.2
   speech_to_text: ^7.5.0
@@ -28,3 +29,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
+    - assets/fonts/OFL-Noto-Sans-SC.txt
+  fonts:
+    - family: Teacher Sans SC
+      fonts:
+        - asset: assets/fonts/TeacherSansSC-Regular.ttf

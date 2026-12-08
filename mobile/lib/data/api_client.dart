@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:http/http.dart' as http;
+
 class ApiException implements Exception {
   const ApiException(this.statusCode, this.code, this.message);
   final int statusCode;
@@ -24,14 +26,24 @@ class SpeechAudio {
 class ApiClient {
   ApiClient({required String baseUrl, HttpClient? client})
       : baseUrl = baseUrl.replaceFirst(RegExp(r'/+$'), ''),
-        _client = client ?? HttpClient();
+        _client = client ?? HttpClient(),
+        _browser = null;
+
+  ApiClient.browser({required String baseUrl})
+      : baseUrl = baseUrl.replaceFirst(RegExp(r'/+$'), ''),
+        _client = null,
+        _browser = http.Client();
 
   final String baseUrl;
-  final HttpClient _client;
+  final HttpClient? _client;
+  final http.Client? _browser;
   String? token;
   void Function()? onUnauthorized;
 
-  void close() => _client.close(force: true);
+  void close() {
+    _client?.close(force: true);
+    _browser?.close();
+  }
 
   Future<dynamic> get(String path, {Map<String, String>? query}) =>
       request('GET', path, query: query);
@@ -50,6 +62,8 @@ class ApiClient {
           .timeout(const Duration(seconds: 40));
     } on TimeoutException {
       throw const ApiException(0, 'timeout', '请求超时，请用原内容重试。');
+    } on http.ClientException {
+      throw const ApiException(0, 'unavailable', '无法连接教学服务，请检查网络后重试。');
     } on IOException {
       throw const ApiException(0, 'unavailable', '无法连接教学服务，请检查网络后重试。');
     } on FormatException {
@@ -71,7 +85,7 @@ class ApiClient {
 
   Future<SpeechAudio> _audio(String path, Map<String, dynamic> options) async {
     final sentToken = token;
-    final req = await _client.postUrl(Uri.parse('$baseUrl$path'));
+    final req = await _client!.postUrl(Uri.parse('$baseUrl$path'));
     req.followRedirects = false;
     req.headers.contentType = ContentType.json;
     if (sentToken != null) {
@@ -107,22 +121,46 @@ class ApiClient {
     } on FormatException {
       // Preserve the HTTP status even when the response came from a proxy.
     }
-    throw ApiException(status, error['code']?.toString() ?? 'speech_http',
-        error['message']?.toString() ?? '语音服务响应异常（HTTP $status）。');
+    throw ApiException(
+      status,
+      error['code']?.toString() ?? 'speech_http',
+      error['message']?.toString() ?? '语音服务响应异常（HTTP $status）。',
+    );
   }
 
-  Future<dynamic> _exchange(String method, String path, Object? body,
-      Map<String, String>? query) async {
+  Future<dynamic> _exchange(
+    String method,
+    String path,
+    Object? body,
+    Map<String, String>? query,
+  ) async {
     final sentToken = token;
     final uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
-    final request = await _client.openUrl(method, uri);
+    final browser = _browser;
+    if (browser != null) {
+      final request = http.Request(method, uri)..followRedirects = false;
+      request.headers['Accept'] = 'application/json';
+      if (sentToken != null) {
+        request.headers['Authorization'] = 'Bearer $sentToken';
+      }
+      if (body != null) {
+        request.headers['Content-Type'] = 'application/json';
+        request.bodyBytes = utf8.encode(jsonEncode(body));
+      }
+      final result = await browser.send(request);
+      return _decode(result.statusCode, result.stream, sentToken);
+    }
+    final request = await _client!.openUrl(method, uri);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (sentToken != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $sentToken');
     }
     if (body
-        case (mime: final ContentType mime, bytes: final Uint8List bytes)) {
+        case (
+          mime: final ContentType mime,
+          bytes: final Uint8List bytes,
+        )) {
       request.headers.contentType = mime;
       request.contentLength = bytes.length;
       request.add(bytes);
@@ -135,7 +173,14 @@ class ApiClient {
       request.add(utf8.encode(jsonEncode(body)));
     }
     final response = await request.close();
-    final status = response.statusCode;
+    return _decode(response.statusCode, response, sentToken);
+  }
+
+  Future<dynamic> _decode(
+    int status,
+    Stream<List<int>> response,
+    String? sentToken,
+  ) async {
     if (status == 401 && sentToken != null && token == sentToken) {
       token = null;
       onUnauthorized?.call();
@@ -148,7 +193,10 @@ class ApiClient {
     }
     final raw = decoded['error'];
     final error = raw is Map ? raw : const {};
-    throw ApiException(status, (error['code'] ?? 'http_error').toString(),
-        (error['message'] ?? '教学服务暂不可用。').toString());
+    throw ApiException(
+      status,
+      (error['code'] ?? 'http_error').toString(),
+      (error['message'] ?? '教学服务暂不可用。').toString(),
+    );
   }
 }
