@@ -1,4 +1,5 @@
 import hashlib
+import math
 import os
 import secrets
 import time
@@ -12,8 +13,9 @@ from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from agent_state import read_snapshot, save_snapshot
 from db import get_db, initialize, register, utc_now, write_transaction
-from tutor import TutorUnavailable, agent_reply, mock_reply, model_reply, teaching_hint
+from tutor import TutorUnavailable, agent_reply, call_agent, mock_reply, model_reply, teaching_hint
 
 
 api = Blueprint('api', __name__, url_prefix='/api/v1')
@@ -398,6 +400,67 @@ def active_session(row):
         raise ApiError(409, 'session_completed', '讲题会话已结束。')
 
 
+def session_assignment(session):
+    private = get_db().execute(
+        """SELECT a.* FROM private_teaching_topics p JOIN assignments a ON a.id=p.assignment_id
+           WHERE p.assignment_id=? AND p.student_id=?""",
+        (session['assignment_id'], session['student_id']),
+    ).fetchone()
+    return dict(private) if private is not None else visible_assignment(session['assignment_id'])
+
+
+def create_teaching_session(db, assignment, basis):
+    now = utc_now()
+    session_id = db.execute(
+        'INSERT INTO teaching_sessions (assignment_id, student_id, basis, created_at) VALUES (?, ?, ?, ?)',
+        (assignment['id'], g.user['id'], basis, now),
+    ).lastrowid
+    add_message(db, session_id, 'student', f'老师好！今天想听你讲：{assignment["question"]}', 'system', None)
+    return public_session(own_session(session_id))
+
+
+def teaching_basis(body):
+    basis = field(body, 'basis', 6, default='normal')
+    if basis not in {'weak', 'normal', 'strong'}:
+        raise ApiError(400, 'invalid_request', 'basis 必须是 weak、normal 或 strong。')
+    return basis
+
+
+@api.post('/practice/sessions')
+@authenticated('student')
+def start_practice():
+    config = current_app.config
+    if config['AI_MODE'] != 'agent' or not config['AI_AGENT_STATEFUL']:
+        raise ApiError(409, 'agent_required', '自由讲题需要启用有状态 Agent。')
+    body = json_body()
+    topic = field(body, 'topic', 500)
+    requirements = field(body, 'requirements', 1200, default='', allow_empty=True)
+    basis = teaching_basis(body)
+    request_id = field(body, 'request_id', 64)
+    student_id = g.user['id']
+    with write_transaction() as db:
+        existing = db.execute(
+            """SELECT s.*, a.question, a.requirements FROM private_teaching_topics p
+               JOIN teaching_sessions s ON s.assignment_id=p.assignment_id
+               JOIN assignments a ON a.id=p.assignment_id
+               WHERE p.student_id=? AND p.request_id=?""", (student_id, request_id),
+        ).fetchone()
+        if existing is not None:
+            if (existing['question'], existing['requirements'], existing['basis']) != (topic, requirements, basis):
+                raise ApiError(409, 'request_id_conflict', '此请求编号已对应另一个主题。')
+            return response(public_session(own_session(existing['id'])))
+        # Negative IDs reserve an internal course/class owned by an account with no usable password.
+        db.execute("INSERT OR IGNORE INTO users VALUES (-1, '~private-practice', '自由讲题', 'teacher', '!')")
+        db.execute("INSERT OR IGNORE INTO courses VALUES (-1, -1, '自由讲题')")
+        db.execute("INSERT OR IGNORE INTO classes VALUES (-1, -1, '自由讲题')")
+        assignment_id = db.execute(
+            """INSERT INTO assignments (class_id, title, question, requirements, published_at)
+               VALUES (-1, ?, ?, ?, ?)""", (topic, topic, requirements, utc_now()),
+        ).lastrowid
+        db.execute('INSERT INTO private_teaching_topics VALUES (?, ?, ?)', (assignment_id, student_id, request_id))
+        return response(create_teaching_session(db, {'id': assignment_id, 'question': topic}, basis), 201)
+
+
 @api.get('/assignments/<id:assignment_id>/sessions')
 @authenticated('student')
 def list_sessions(assignment_id):
@@ -413,10 +476,7 @@ def list_sessions(assignment_id):
 @authenticated('student')
 def start_session(assignment_id):
     assignment = visible_assignment(assignment_id)
-    basis = field(json_body(allow_empty=True), 'basis', 6, default='normal')
-    if basis not in {'weak', 'normal', 'strong'}:
-        raise ApiError(400, 'invalid_request', 'basis 必须是 weak、normal 或 strong。')
-    now = utc_now()
+    basis = teaching_basis(json_body(allow_empty=True))
     with write_transaction() as db:
         require_mode(assignment_id, g.user['id'], 'teaching')
         existing = db.execute(
@@ -426,15 +486,7 @@ def start_session(assignment_id):
         ).fetchone()
         if existing is not None:
             return response(public_session(existing))
-        session_id = db.execute(
-            'INSERT INTO teaching_sessions (assignment_id, student_id, basis, created_at) VALUES (?, ?, ?, ?)',
-            (assignment_id, g.user['id'], basis, now),
-        ).lastrowid
-        db.execute(
-            'INSERT INTO messages (session_id, role, text, source, created_at) VALUES (?, ?, ?, ?, ?)',
-            (session_id, 'student', f'老师好！今天想听你讲：{assignment["question"]}', 'system', now),
-        )
-        return response(public_session(own_session(session_id)), 201)
+        return response(create_teaching_session(db, assignment, basis), 201)
 
 
 @api.get('/sessions/<id:session_id>')
@@ -487,6 +539,40 @@ def previous_turn(session_id, request_id, explanation):
     return saved
 
 
+@api.route('/sessions/<id:session_id>/knowledge', methods=['GET', 'POST'])
+@authenticated('student')
+def session_knowledge(session_id):
+    session = own_session(session_id)
+    history = session_messages(session_id)
+    version = history[-1]['id']
+    try:
+        snapshot = read_snapshot(session_id, version)
+    except ValueError:
+        raise ApiError(409, 'session_changed', '会话刚刚更新，请重试。') from None
+    config = current_app.config
+    if (snapshot is None and request.method == 'POST' and session['ended_at'] is None
+            and config['AI_MODE'] == 'agent' and config['AI_AGENT_STATEFUL']):
+        try:
+            encoded = call_agent(config, 'prepare', session_assignment(session),
+                                 session, history, f'prepare-{session_id}')
+        except TutorUnavailable:
+            raise ApiError(502, 'tutor_unavailable', '知识规划暂未完成，请重试。') from None
+        with write_transaction() as db:
+            session = own_session(session_id)
+            latest = db.execute('SELECT MAX(id) FROM messages WHERE session_id=?', (session_id,)).fetchone()[0]
+            snapshot = read_snapshot(session_id, latest)
+            if snapshot is None and session['ended_at'] is None:
+                if latest != version:
+                    raise ApiError(409, 'session_changed', '会话刚刚更新，请重试。')
+                save_snapshot(db, session_id, version, encoded)
+                snapshot = read_snapshot(session_id, version)
+    if snapshot is None:
+        return response(None)
+    plan = snapshot.get('plan')
+    return response({'basis': session['basis'], 'state': snapshot['state'],
+                     'goals': plan['goals'] if plan else [], 'coverage': snapshot.get('coverage', {})})
+
+
 @api.post('/sessions/<id:session_id>/messages')
 @authenticated('student')
 def send_explanation(session_id):
@@ -498,14 +584,23 @@ def send_explanation(session_id):
     if saved:
         return response(saved)
     active_session(session)
-    assignment = visible_assignment(session['assignment_id'])
+    assignment = session_assignment(session)
     history = session_messages(session_id)
     config = current_app.config
     mode = config['AI_MODE']
     source = 'mock' if mode == 'mock' else 'model'
+    snapshot = proposed_state = None
+    stateful = mode == 'agent' and config['AI_AGENT_STATEFUL']
+    if stateful:
+        try:
+            snapshot = read_snapshot(session_id, history[-1]['id'])
+        except ValueError:
+            raise ApiError(409, 'session_changed', '会话在回复生成前已更新，请重试。') from None
     try:
         if mode == 'agent':
-            reply = agent_reply(config, assignment, session, history, request_id, explanation)
+            reply = agent_reply(config, assignment, session, history, request_id, explanation, snapshot=snapshot)
+            if stateful:
+                reply, proposed_state = reply
         elif mode == 'model':
             reply = model_reply(config, assignment, session['basis'], history, explanation)
         else:
@@ -524,8 +619,12 @@ def send_explanation(session_id):
         latest = db.execute('SELECT MAX(id) FROM messages WHERE session_id = ?', (session_id,)).fetchone()[0]
         if latest != history[-1]['id']:
             raise ApiError(409, 'session_changed', '会话在回复生成期间已更新，请重试。')
+        if stateful and snapshot is None and read_snapshot(session_id, latest) is not None:
+            raise ApiError(409, 'session_changed', '知识规划已更新，请重试本轮讲解。')
         user = add_message(db, session_id, 'user', explanation, 'user', request_id)
         student = add_message(db, session_id, 'student', reply, source, request_id)
+        if proposed_state is not None:
+            save_snapshot(db, session_id, student['id'], proposed_state)
         return response([user, student], 201)
 
 
@@ -542,7 +641,7 @@ def request_hint(session_id):
         if saved is not None:
             return response(dict(saved))
         active_session(session)
-        assignment = visible_assignment(session['assignment_id'])
+        assignment = session_assignment(session)
         text = teaching_hint(assignment, session_messages(session_id))
         return response(add_message(db, session_id, 'teacher', text, 'mock', request_id), 201)
 
@@ -558,6 +657,8 @@ def create_app(config=None):
         AI_MODEL=os.getenv('AI_MODEL', ''),
         AI_AGENT_URL=os.getenv('AI_AGENT_URL', ''),
         AI_AGENT_API_KEY=os.getenv('AI_AGENT_API_KEY', ''),
+        AI_AGENT_STATEFUL=os.getenv('AI_AGENT_STATEFUL', '') == '1',
+        AI_AGENT_TIMEOUT_SECONDS=os.getenv('AI_AGENT_TIMEOUT_SECONDS', '30'),
         CORS_ORIGINS={item.strip() for item in os.getenv('APP_CORS_ORIGINS', '').split(',') if item.strip()},
         MAX_CONTENT_LENGTH=64 * 1024,
     )
@@ -569,6 +670,11 @@ def create_app(config=None):
         raise ValueError('AI_MODE must be mock, model or agent.')
     if mode == 'model' and not app.config['AI_MODEL']:
         raise ValueError('Model mode requires AI_MODEL.')
+    if mode == 'agent':
+        timeout = float(app.config['AI_AGENT_TIMEOUT_SECONDS'])
+        if not math.isfinite(timeout) or not 0 < timeout <= 120:
+            raise ValueError('AI_AGENT_TIMEOUT_SECONDS must be between 0 and 120.')
+        app.config['AI_AGENT_TIMEOUT_SECONDS'] = timeout
     if mode != 'mock':
         url_key, secret_key = ('AI_AGENT_URL', 'AI_AGENT_API_KEY') if mode == 'agent' else ('AI_CHAT_URL', 'AI_API_KEY')
         url = urlsplit(app.config[url_key])
