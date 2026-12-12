@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../data/student_workspace.dart';
 import '../interaction/dictation.dart';
 import '../interaction/handwriting/board_attachment.dart';
 import '../interaction/handwriting/board_draft_store.dart';
@@ -26,7 +27,8 @@ import 'knowledge_panel.dart';
 import 'report_page.dart';
 
 class TeachPage extends StatefulWidget {
-  const TeachPage({super.key, this.dictation, this.initialBoard});
+  const TeachPage({super.key, this.dictation, this.initialBoard, this.task});
+  final StudentTask? task;
   final Dictation? dictation;
   final Map? initialBoard;
   @override
@@ -357,8 +359,10 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('结束本次教学？'),
-        content: const Text('结束后可查看本次讲题记录。'),
+        title: Text(widget.task == null ? '结束本次教学？' : '结束授课？'),
+        content: Text(widget.task == null
+            ? '结束后可查看本次讲题记录。'
+            : '结束后可查看本次授课反馈。教学目标、正式任务提交和评分将分别记录。'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -381,7 +385,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
       if (!mounted) return;
       state.selectTab(2);
       Navigator.pushReplacement(
-          context, MaterialPageRoute<void>(builder: (_) => const ReportPage()));
+          context, MaterialPageRoute<void>(builder: (_) => ReportPage(task: widget.task)));
     });
   }
 
@@ -408,7 +412,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (_) => SizedBox(
-          height: size.height * .62, child: TeachingReference(load: future)),
+          height: size.height * .62, child: TeachingReference(load: future, formalGoals: widget.task?.goals)),
     );
   }
 
@@ -887,11 +891,15 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
       backgroundColor: AppColors.card,
       appBar: AppBar(
         backgroundColor: AppColors.card,
-        title: Text(state.remoteTopic ?? state.point.title,
-            maxLines: 1, overflow: TextOverflow.ellipsis),
+        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(widget.task?.assignment.title ?? state.remoteTopic ?? state.point.title,
+              maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (widget.task != null)
+            Text('教师任务 · 授课中', style: AppText.footnote),
+        ]),
         actions: [
           AppToolButton(
-              label: '原题与教案',
+              label: widget.task == null ? '原题与教案' : '教学目标与备课材料',
               icon: Icons.menu_book_outlined,
               selected: showSide,
               onPressed: () => _showReference(state)),
@@ -905,12 +913,15 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
             icon: const Icon(Icons.more_horiz),
             onSelected: (action) {
               if (action == 'finish') _confirmFinish(state);
+              if (action == 'leave') Navigator.maybePop(context);
             },
             itemBuilder: (_) => [
               PopupMenuItem(
                   value: 'finish',
                   enabled: _canCompose,
-                  child: const Text('结束')),
+                  child: Text(widget.task == null ? '结束' : '结束授课')),
+              if (widget.task != null)
+                PopupMenuItem(value: 'leave', enabled: !_thinking, child: const Text('保存进度并退出')),
             ],
           ),
           const SizedBox(width: AppSpace.xs),
@@ -928,7 +939,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
         keyboardVisible: MediaQuery.viewInsetsOf(context).bottom > 0,
         onClose: _toggleBoard,
         reference: showSide && _reference != null
-            ? TeachingReference(load: _reference!)
+            ? TeachingReference(load: _reference!, formalGoals: widget.task?.goals)
             : null,
         chat: Column(children: [
           AppContent(

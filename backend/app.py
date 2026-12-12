@@ -178,7 +178,8 @@ def list_courses():
     if g.user['role'] == 'teacher':
         return response(rows('SELECT * FROM courses WHERE teacher_id = ? ORDER BY id', (g.user['id'],)))
     return response(rows(
-        '''SELECT DISTINCT c.* FROM courses c JOIN classes cl ON cl.course_id = c.id
+        '''SELECT DISTINCT c.*, u.display_name AS teacher_name FROM courses c
+           JOIN users u ON u.id = c.teacher_id JOIN classes cl ON cl.course_id = c.id
            JOIN enrollments e ON e.class_id = cl.id WHERE e.student_id = ? ORDER BY c.id''',
         (g.user['id'],),
     ))
@@ -296,7 +297,27 @@ def list_assignments():
             raise ApiError(400, 'invalid_request', 'class_id 必须是有效的正整数 ID。')
         class_id = id_field({'class_id': int(class_id)}, 'class_id')
         visible_class(class_id)
-    return response(visible_assignments(class_id=class_id))
+    assignments = visible_assignments(class_id=class_id)
+    if g.user['role'] == 'student' and request.args.get('include') == 'student_progress':
+        student = g.user['id']
+        progress = {row['assignment_id']: row for row in rows(
+            """SELECT assignment_id, MAX(CASE WHEN ended_at IS NULL THEN id END) AS active_session_id,
+                      MAX(CASE WHEN ended_at IS NOT NULL THEN id END) AS ended_session_id
+               FROM teaching_sessions WHERE student_id = ? GROUP BY assignment_id""",
+            (student,),
+        )}
+        plans = {row['assignment_id'] for row in rows(
+            "SELECT assignment_id FROM lesson_plans WHERE student_id = ? AND TRIM(content) <> ''",
+            (student,),
+        )}
+        for assignment in assignments:
+            item = progress.get(assignment['id'], {})
+            assignment['student_progress'] = {
+                'has_plan': assignment['id'] in plans,
+                'active_session_id': item.get('active_session_id'),
+                'ended_session_id': item.get('ended_session_id'),
+            }
+    return response(assignments)
 
 
 @api.post('/assignments')
@@ -508,9 +529,19 @@ def own_sessions():
     filters = {'active': 'AND s.ended_at IS NULL', 'completed': 'AND s.ended_at IS NOT NULL'}
     if status not in (None, *filters):
         raise ApiError(400, 'invalid_request', 'status 必须是 active 或 completed。')
+    space = request.args.get('space')
+    space_filters = {'campus': 'AND p.assignment_id IS NULL',
+                     'personal': 'AND p.assignment_id IS NOT NULL'}
+    if space not in (None, *space_filters):
+        raise ApiError(400, 'invalid_request', 'space 必须是 campus 或 personal。')
     records = rows(
-        f"""SELECT s.*, a.title FROM teaching_sessions s JOIN assignments a ON a.id=s.assignment_id
-            WHERE s.student_id=? {filters.get(status, '')}
+        f"""SELECT s.*, a.title, a.class_id, cl.course_id,
+            CASE WHEN p.assignment_id IS NULL THEN 'campus' ELSE 'personal' END AS space
+            FROM teaching_sessions s JOIN assignments a ON a.id=s.assignment_id
+            JOIN classes cl ON cl.id=a.class_id
+            LEFT JOIN private_teaching_topics p
+              ON p.assignment_id=s.assignment_id AND p.student_id=s.student_id
+            WHERE s.student_id=? {filters.get(status, '')} {space_filters.get(space, '')}
             ORDER BY s.id DESC LIMIT 50""",
         (g.user['id'],),
     )

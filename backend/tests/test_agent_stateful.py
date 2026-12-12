@@ -96,3 +96,34 @@ class StatefulAgentTest(unittest.TestCase):
             self.assertEqual(agent.call_args.args[2]["snapshot"]["state"]["turn"], 0)
             f.call("POST", session + "/finish", f.student)
             self.assertIn("1 轮", f.call("POST", session + "/evaluation", f.student, expected=201)["text"])
+
+    def test_student_workspace_progress_and_server_side_space_privacy(self):
+        f = self.fixture
+        assignment, = f.call("GET", "/assignments?include=student_progress", f.student)
+        self.assertEqual(assignment["student_progress"], {
+            "has_plan": False, "active_session_id": None, "ended_session_id": None,
+        })
+        f.call("PUT", f.task + "/lesson-plan", f.student, {"content": "用反例说明不相关和独立的区别。"})
+        campus = f.session(f.student)
+        personal = f.call("POST", "/practice/sessions", f.student,
+                          {"topic": "个人主题", "request_id": "private-space"}, expected=201)
+        f.call("GET", "/sessions?space=incorrect", f.student, expected=400)
+        records = f.call("GET", "/sessions?space=campus", f.student)
+        self.assertEqual([(r["id"], r["space"], r["course_id"]) for r in records],
+                         [(int(campus.split("/")[-1]), "campus", assignment["course_id"])])
+        private, = f.call("GET", "/sessions?space=personal", f.student)
+        self.assertEqual((private["id"], private["space"]), (personal["id"], "personal"))
+        self.assertEqual(f.call("GET", "/sessions?space=personal", f.peer), [])
+        f.call("GET", "/sessions?space=personal", f.teacher, expected=403)
+        f.call("GET", f"/sessions/{private['id']}/messages", f.peer, expected=404)
+        f.call("GET", f"/sessions/{private['id']}/evaluation", f.teacher, expected=404)
+        self.assertNotIn("student_progress", f.call("GET", "/assignments?include=student_progress", f.teacher)[0])
+        peer, = f.call("GET", "/assignments?include=student_progress", f.peer)
+        self.assertFalse(peer["student_progress"]["has_plan"])
+        f.call("POST", campus + "/finish", f.student)
+        done, = f.call("GET", "/assignments?include=student_progress", f.student)
+        progress = done["student_progress"]
+        self.assertTrue(progress["has_plan"])
+        self.assertIsNone(progress["active_session_id"])
+        self.assertEqual(progress["ended_session_id"], records[0]["id"])
+        self.assertNotIn("task_workflow", done)

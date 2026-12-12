@@ -18,11 +18,11 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byType(NavigationBar), findsOneWidget);
 
-    await tester.tap(find.text('授课').last);
+    await tester.tap(find.text('学习').last);
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('课程库 · 演示'), findsWidgets);
+    expect(find.text('进行中的主题'), findsOneWidget);
 
-    await tester.tap(find.text('报告').last);
+    await tester.tap(find.text('学情').last);
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.text('还没有新的学习报告'), findsOneWidget);
 
@@ -39,11 +39,11 @@ void main() {
 
     // 宽屏不再显示底部标签栏，改为左侧边栏
     expect(find.byType(NavigationBar), findsNothing);
-    expect(find.text('AI 主动学习系统'), findsOneWidget);
+    expect(find.text('个人学习空间'), findsWidgets);
 
-    await tester.tap(find.text('授课').first);
+    await tester.tap(find.text('学习').first);
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.text('课程库 · 演示'), findsWidgets);
+    expect(find.text('进行中的主题'), findsOneWidget);
 
     expect(tester.takeException(), isNull);
   });

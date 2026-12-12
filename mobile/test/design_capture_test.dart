@@ -8,7 +8,9 @@ import 'package:budong_tongxue/interaction/voice_settings_page.dart';
 import 'package:budong_tongxue/models/models.dart';
 import 'package:budong_tongxue/pages/login_page.dart';
 import 'package:budong_tongxue/data/repository.dart';
-import 'package:budong_tongxue/pages/assignment_detail_page.dart';
+import 'package:budong_tongxue/data/student_workspace.dart';
+import 'package:budong_tongxue/pages/student_task_page.dart';
+import 'package:budong_tongxue/pages/report_page.dart';
 import 'package:budong_tongxue/pages/teacher_progress_page.dart';
 import 'package:budong_tongxue/pages/prep_page.dart';
 import 'package:budong_tongxue/pages/teach_page.dart';
@@ -80,6 +82,10 @@ void main() {
       'home',
       'lessons',
       'assignment',
+      'materials',
+      'personal-home',
+      'personal-learning',
+      'formal-report',
       'prep',
       'teach',
       'board',
@@ -100,6 +106,10 @@ void main() {
 
         final online = const {
               'home',
+              'personal-home',
+              'personal-learning',
+              'materials',
+              'formal-report',
               'lessons',
               'teach',
               'board',
@@ -148,16 +158,35 @@ void main() {
                 isTrue);
           });
         }
-        final assignment = page == 'assignment' || page == 'progress'
-            ? await tester.runAsync(
-                () async => (await Repository(api).assignments()).first)
+        final workspace = online
+            ? await tester.runAsync(() => StudentWorkspace.load(Repository(api)))
             : null;
-        final shell = const RootShell();
+        final task = workspace?.tasks
+            .where((item) => item.endedSession != null).firstOrNull;
+        if (page.startsWith('personal')) {
+          SharedPreferences.setMockInitialValues({
+            'ai.nickname': '小知',
+            'student.learningSpace.${api.baseUrl}:${auth.user!.id}': 'personal',
+          });
+        }
+        if (page == 'formal-report' && task != null) {
+          await tester.runAsync(() => state.openSavedSession({
+            'id': task.endedSession!,
+            'title': task.assignment.title,
+            'status': 'completed',
+          }));
+        }
+        final assignment = page == 'progress'
+            ? await tester.runAsync(() async => (await Repository(api).assignments()).first)
+            : null;
+        const shell = RootShell();
         final view = switch (page) {
           'login' => const LoginPage(),
           'prep' => const PrepPage(),
-          'assignment' => AssignmentDetailPage(
-              assignmentId: assignment!.id, initial: assignment),
+          'assignment' => StudentTaskPage(
+              initial: task!, course: workspace!.course(task.assignment.courseId)),
+          'materials' => TaskMaterialsPage(task: task!),
+          'formal-report' => ReportPage(task: task!),
           'progress' => TeacherProgressPage(
               assignmentId: assignment!.id, title: assignment.title),
           'teach' ||
@@ -205,10 +234,11 @@ void main() {
           }
         }
         final tab = {
-          'lessons': '授课',
-          'report': '报告',
-          'profile': '小知',
-          'xiaozhi': '小知'
+          'lessons': '课程',
+          'personal-learning': '学习',
+          'report': '学情',
+          'profile': '我的',
+          'xiaozhi': '我的'
         }[page];
         if (tab != null) {
           await tester.tap(find.text(tab).last);

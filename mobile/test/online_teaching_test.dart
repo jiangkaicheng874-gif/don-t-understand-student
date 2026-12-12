@@ -5,11 +5,11 @@ import 'package:budong_tongxue/interaction/rich_message.dart';
 import 'package:budong_tongxue/pages/teach_page.dart';
 import 'package:budong_tongxue/models/models.dart';
 import 'package:budong_tongxue/main.dart';
-import 'package:budong_tongxue/widgets/xiaozhi.dart';
 import 'package:budong_tongxue/widgets/assignment_list.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:budong_tongxue/pages/prep_page.dart';
-import 'package:budong_tongxue/pages/assignment_detail_page.dart';
+import 'package:budong_tongxue/pages/student_task_page.dart';
+import 'package:budong_tongxue/pages/student_workspace_pages.dart';
 import 'package:budong_tongxue/state/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -360,8 +360,11 @@ void main() {
     expect(find.textContaining('教学目标覆盖 0/'), findsOneWidget);
     Navigator.of(tester.element(find.text('小知的知识状态'))).pop();
     await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const Key('teaching-input')),
+        '你自己做一下：容量为 5，front = rear = 2 且题设约定空队时两者相等。现在空吗？');
+    await tester.pump();
     await tester.runAsync(() async {
-      await _send(tester, '你自己做一下：容量为 5，front = rear = 2 且题设约定空队时两者相等。现在空吗？');
+      await tester.tap(find.byKey(const Key('teaching-send')));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     await _eventually(tester,
@@ -373,6 +376,18 @@ void main() {
 
   testWidgets('整合入口学生与教师登录、作业和教案保存、小知形象及昵称', (tester) async {
     SharedPreferences.setMockInitialValues({'ai.nickname': '小知'});
+    final drafts =
+        Directory.systemTemp.createTempSync('student-workspace-drafts');
+    const storage = MethodChannel('plugins.flutter.io/path_provider');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(storage, (call) async {
+      expect(call.method, 'getApplicationSupportDirectory');
+      return drafts.path;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(storage, null);
+      drafts.deleteSync(recursive: true);
+    });
     final connection =
         HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
     tester.view.physicalSize = const Size(1400, 1600);
@@ -381,57 +396,123 @@ void main() {
 
     Future<void> tapWidget(Finder target,
         {Duration wait = const Duration(milliseconds: 330)}) async {
+      await tester.pump(const Duration(milliseconds: 440));
       await tester.ensureVisible(target);
+      await tester.pump();
       await tester.runAsync(() async {
         await tester.tap(target);
         await Future<void>.delayed(wait);
       });
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 450));
+      expect(tester.takeException(), isNull, reason: '操作：$target');
     }
 
     Future<void> tap(String label) => tapWidget(find.text(label).first);
+    final title = '学生端验收任务 ${DateTime.now().millisecondsSinceEpoch}';
+    final setup = TeachingApi(base!,
+        client:
+            HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()));
+    addTearDown(setup.close);
+    await tester.runAsync(() async {
+      final auth = await setup.transport.post('/auth/login', body: {
+        'username': 'demo_teacher',
+        'password': 'Demo123456',
+      }) as Map;
+      setup.transport.token = auth['access_token'] as String;
+      final existing = (await setup.assignments()).first as Map;
+      await setup.transport.post('/assignments', body: {
+        'class_id': existing['class_id'],
+        'title': title,
+        'question': '怎样用一个数学实例解释线性关联？',
+        'due_at': DateTime.now()
+            .toUtc()
+            .add(const Duration(days: 7))
+            .toIso8601String(),
+      });
+    });
     final assignment = find.descendant(
-        of: find.byType(AssignmentList), matching: find.text('协方差为零与独立性'));
+        of: find.byType(AssignmentList), matching: find.text(title));
     await tester
-        .pumpWidget(BudongApp(api: TeachingApi(base!, client: connection)));
+        .pumpWidget(BudongApp(api: TeachingApi(base, client: connection)));
     await _eventually(tester, () => find.text('登录').evaluate().isNotEmpty);
     await tap('学生');
     await tap('登录');
-    await _eventually(tester, () => find.text('授课').evaluate().isNotEmpty);
-    expect(find.byType(XiaozhiAvatar), findsWidgets);
-    await tap('授课');
-    await _eventually(tester, () => assignment.evaluate().isNotEmpty);
-    await tapWidget(assignment.first);
-    await _eventually(tester, () => find.text('保存教案').evaluate().isNotEmpty);
+    await _eventually(tester, () => find.text('教师任务').evaluate().isNotEmpty);
+    final begin = find.widgetWithText(FilledButton, '开始备课');
+    final card = find.ancestor(
+        of: find.text(title), matching: find.byType(StudentTaskCard));
+    await _eventually(tester, () => card.evaluate().isNotEmpty);
+    await tapWidget(find.descendant(of: card, matching: begin));
     await _eventually(
-        tester, () => find.byType(TextField).evaluate().isNotEmpty);
-    await tester.enterText(
-        find.byType(TextField).first, '整合版验收：先解释定义，再验证一个反例。');
+        tester, () => find.byType(StudentTaskPage).evaluate().isNotEmpty);
+    await tapWidget(
+        find.descendant(of: find.byType(StudentTaskPage), matching: begin));
+    await _eventually(tester, () => find.text('保存备课材料').evaluate().isNotEmpty);
+    final outline = find.byType(TextField).first;
+    await _eventually(
+        tester,
+        () =>
+            outline.evaluate().isNotEmpty &&
+            tester.widget<TextField>(outline).enabled == true);
+    final saved =
+        '验收教案：先解释定义，再验证反例。编号 ${DateTime.now().millisecondsSinceEpoch}';
+    await tester.ensureVisible(outline);
+    await tester.enterText(outline, saved);
     await tester.pump();
-    await tap('保存教案');
+    await tap('保存备课材料');
     await _eventually(tester, () => find.text('已保存').evaluate().isNotEmpty);
-    await tap('保存并去讲题');
+    await tap('开始授课');
     await _eventually(tester, () => find.text('智能备课').evaluate().isNotEmpty);
     expect(find.text('基础一般'), findsOneWidget);
     expect(
-        find.descendant(
-            of: find.byType(PrepPage),
-            matching: find.text('整合版验收：先解释定义，再验证一个反例。')),
+        find.descendant(of: find.byType(PrepPage), matching: find.text(saved)),
         findsOneWidget);
-    Navigator.of(tester.element(find.byType(PrepPage))).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    Navigator.of(tester.element(find.byType(AssignmentDetailPage))).pop();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 450));
-    await tap('小知');
+    await tap('开始教学');
+    await _eventually(
+        tester, () => find.text('教师任务 · 授课中').evaluate().isNotEmpty);
+    await tapWidget(find.byTooltip('更多讲题操作'));
+    await tap('保存进度并退出');
+    await _eventually(
+        tester, () => find.byType(StudentTaskPage).evaluate().isNotEmpty);
+    await _eventually(tester, () => find.text('继续授课').evaluate().isNotEmpty);
+    await tap('继续授课');
+    await _eventually(
+        tester, () => find.text('教师任务 · 授课中').evaluate().isNotEmpty);
+    await tapWidget(find.byTooltip('更多讲题操作'));
+    await tap('结束授课');
+    await tap('结束并查看报告');
+    await _eventually(tester, () => find.text('正式任务状态').evaluate().isNotEmpty);
+    expect(find.text('待评分接口接入'), findsOneWidget);
+    expect(find.text('任务已提交'), findsNothing);
+    Navigator.of(tester.element(find.text('正式任务状态'))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: '退出任务报告');
+    await _eventually(
+        tester, () => find.byType(StudentTaskPage).evaluate().isNotEmpty);
+    Navigator.of(tester.element(find.byType(StudentTaskPage))).pop();
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: '退出任务详情');
+    await tap('我的');
+    await tap('个人学习空间');
+    await _eventually(tester, () => find.text('学习').evaluate().isNotEmpty);
+    await tap('首页');
+    await _eventually(tester, () => find.text('开始自由讲题').evaluate().isNotEmpty);
+    expect(find.text('教师任务'), findsNothing);
+    await tap('我的');
     await tap('修改昵称');
     await tester.enterText(find.byType(TextField).last, '知知');
     await tap('就叫这个名字');
     await _eventually(
         tester, () => find.text('给你的 AI 同学起个名字').evaluate().isEmpty);
     expect(find.text('知知'), findsWidgets);
+    await tap('退出登录');
+    await _eventually(tester, () => find.text('登录').evaluate().isNotEmpty);
+
+    await tap('学生');
+    await tap('登录');
+    await _eventually(tester, () => find.text('开始自由讲题').evaluate().isNotEmpty);
+    await tap('我的');
     await tap('退出登录');
     await _eventually(tester, () => find.text('登录').evaluate().isNotEmpty);
 

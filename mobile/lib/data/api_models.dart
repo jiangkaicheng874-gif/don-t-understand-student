@@ -48,16 +48,18 @@ class ApiUser {
 }
 
 class ApiCourse {
-  const ApiCourse({required this.id, required this.title, required this.teacherId});
+  const ApiCourse({required this.id, required this.title, required this.teacherId, this.teacherName});
 
   final int id;
   final String title;
   final int teacherId;
+  final String? teacherName;
 
   factory ApiCourse.fromJson(Map<String, dynamic> json) => ApiCourse(
         id: parseInt(json['id']),
         title: parseString(json['title']),
         teacherId: parseInt(json['teacher_id']),
+        teacherName: json['teacher_name'] as String?,
       );
 }
 

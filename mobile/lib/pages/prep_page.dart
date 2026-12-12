@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/api_models.dart';
+import '../data/student_workspace.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -41,9 +42,14 @@ Future<(String, String)?> teachingCredentials(BuildContext context) {
 
 class PrepPage extends StatefulWidget {
   const PrepPage(
-      {super.key, this.free = false, this.assignment, this.savedOutline});
+      {super.key,
+      this.free = false,
+      this.assignment,
+      this.savedOutline,
+      this.task});
   final bool free;
   final ApiAssignment? assignment;
+  final StudentTask? task;
   final String? savedOutline;
 
   @override
@@ -83,7 +89,9 @@ class _PrepPageState extends State<PrepPage> {
       }
       if (!mounted) return;
       Navigator.pushReplacement(
-          context, MaterialPageRoute<void>(builder: (_) => const TeachPage()));
+          context,
+          MaterialPageRoute<void>(
+              builder: (_) => TeachPage(task: widget.task)));
     } catch (error) {
       if (mounted)
         ScaffoldMessenger.of(context)

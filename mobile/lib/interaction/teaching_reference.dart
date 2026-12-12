@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 class TeachingReference extends StatelessWidget {
-  const TeachingReference({super.key, required this.load});
+  const TeachingReference({super.key, required this.load, this.formalGoals});
+  final List<String>? formalGoals;
   final Future<Map> load;
 
   @override
@@ -14,7 +15,7 @@ class TeachingReference extends StatelessWidget {
           if (snapshot.hasError)
             return Center(child: Text('${snapshot.error}'));
           final data = snapshot.data ?? {};
-          final goals = (data['goals'] as List?)?.join('\n') ?? '';
+          final goals = formalGoals?.join('\n') ?? (data['goals'] as List?)?.join('\n') ?? '';
           final sections = {
             '当前题目': data['question']?.toString() ?? '',
             '教学要求': data['requirements']?.toString() ?? '',
@@ -28,7 +29,7 @@ class TeachingReference extends StatelessWidget {
               SelectableText(item.value.isNotEmpty
                   ? item.value
                   : item.key == '教学目标'
-                      ? '知识规划就绪后会显示教学目标。'
+                      ? (formalGoals == null ? '知识规划就绪后会显示教学目标。' : '当前任务暂无教师确认的知识目标。')
                       : item.key == '我的教案'
                           ? '本会话没有已保存的教案。'
                           : '未设置'),

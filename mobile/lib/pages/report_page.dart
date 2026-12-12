@@ -1,23 +1,26 @@
 import 'package:flutter/material.dart';
 
 import '../data/mock_data.dart';
+import '../data/student_workspace.dart';
 import '../interaction/handwriting/board_attachment.dart';
 import '../models/models.dart';
 import '../state/app_state.dart';
+import '../state/auth_state.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 import 'quiz_page.dart';
 import 'teach_page.dart';
 
 class ReportPage extends StatelessWidget {
-  const ReportPage({super.key});
+  const ReportPage({super.key, this.task});
+  final StudentTask? task;
 
   @override
   Widget build(BuildContext context) {
     final s = AppScope.of(context);
     if (s.onlineTeaching) {
       return Scaffold(
-        appBar: AppBar(title: const Text('在线讲题记录')),
+        appBar: AppBar(title: Text(task == null ? '个人讲题记录' : '任务报告')),
         body: SafeArea(
           child: AppContent(
               width: AppLayout.reading,
@@ -25,9 +28,11 @@ class ReportPage extends StatelessWidget {
                 padding: const EdgeInsets.all(20),
                 children: [
                   Text(
-                      '已提交 ${s.messages.where((message) => message.role == Role.user).length} 轮讲解 · 使用提示 ${s.hintsUsed} 次'),
+                      '本次记录 ${s.messages.where((message) => message.role == Role.user).length} 轮讲解 · 使用提示 ${s.hintsUsed} 次'),
                   const SizedBox(height: 12),
-                  const Text('讲题记录供复盘，不能代替独立测验。'),
+                  const Text('小知的知识习得情况用于复盘。学生本人的知识掌握需通过独立测验判断。'),
+                  if (task case final StudentTask assignment)
+                    FormalTaskSummary(task: assignment),
                   if (s.remoteTopic != null)
                     Text(s.remoteTopic!, style: AppText.headline),
                   const SizedBox(height: 12),
@@ -218,5 +223,92 @@ class ReportPage extends StatelessWidget {
             )),
       ),
     );
+  }
+}
+
+class FormalTaskSummary extends StatefulWidget {
+  const FormalTaskSummary({super.key, required this.task});
+  final StudentTask task;
+
+  @override
+  State<FormalTaskSummary> createState() => _FormalTaskSummaryState();
+}
+
+class _FormalTaskSummaryState extends State<FormalTaskSummary> {
+  Future<dynamic>? _report;
+
+  void _load() {
+    final api = AuthScope.maybeOf(context)?.api;
+    _report = api?.get('/assignments/${widget.task.assignment.id}/report');
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_report == null) _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SectionHeader('正式任务状态'),
+      InsetGroup(children: [
+        GroupRow(
+            title: '授课进度',
+            subtitle: '授课已结束',
+            leading: const IconTile(Icons.record_voice_over_outlined)),
+        GroupRow(
+            title: '任务提交',
+            subtitle: switch (task.submitted) {
+              true => '已提交',
+              false => '未提交',
+              null => '待服务器记录'
+            },
+            leading: const IconTile(Icons.assignment_turned_in_outlined)),
+        GroupRow(
+            title: '教学目标',
+            subtitle: switch (task.goalsMet) {
+              true => '已达成',
+              false => '尚未完全达成',
+              null => '待评价'
+            },
+            leading: const IconTile(Icons.flag_outlined)),
+        GroupRow(
+            title: '正式评分',
+            subtitle:
+                task.finalScore == null ? '待评分接口接入' : '${task.finalScore} 分',
+            leading: const IconTile(Icons.rule_outlined)),
+      ]),
+      if (task.reviewNotes.isNotEmpty) ...[
+        const SectionHeader('备课审核意见'),
+        SoftCard(child: Text(task.reviewNotes.join('\n'))),
+      ],
+      FutureBuilder<dynamic>(
+          future: _report,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) {
+              return AppNotice('课程报告读取失败。',
+                  error: true,
+                  action: TextButton(
+                    onPressed: () => setState(_load),
+                    child: const Text('重试'),
+                  ));
+            }
+            if (snapshot.connectionState == ConnectionState.waiting) {
+              return const LinearProgressIndicator();
+            }
+            final data = snapshot.data as Map?;
+            final accuracy = data?['quiz_accuracy_percent'];
+            if (accuracy is! num) return const SizedBox.shrink();
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SectionHeader('学生独立测验'),
+                  SoftCard(child: Text('已记录测验正确率：$accuracy%')),
+                ]);
+          }),
+      const SectionHeader('本次授课记录'),
+    ]);
   }
 }
