@@ -40,15 +40,34 @@ class ApiClient {
   Future<dynamic> postPng(String path, Uint8List image) => request('POST', path,
       body: (mime: ContentType('image', 'png'), bytes: image));
 
+  Future<dynamic> postWav(String path, Uint8List wav,
+          {required void Function() onUploaded}) =>
+      request('POST', path, body: wav, onUploaded: onUploaded);
+
   Future<dynamic> put(String path, {Object? body}) =>
       request('PUT', path, body: body);
 
   Future<dynamic> request(String method, String path,
-      {Object? body, Map<String, String>? query}) async {
+      {Object? body,
+      Map<String, String>? query,
+      void Function()? onUploaded}) async {
+    HttpClientRequest? upload;
+    var expired = false;
+    void onRequest(HttpClientRequest request) {
+      if (expired) {
+        request.abort();
+        throw TimeoutException('WAV upload expired');
+      }
+      upload = request;
+    }
+
     try {
-      return await _exchange(method, path, body, query)
+      return await _exchange(method, path, body, query, onUploaded,
+              onUploaded == null ? null : onRequest)
           .timeout(const Duration(seconds: 40));
     } on TimeoutException {
+      expired = true;
+      upload?.abort();
       throw const ApiException(0, 'timeout', '请求超时，请用原内容重试。');
     } on IOException {
       throw const ApiException(0, 'unavailable', '无法连接教学服务，请检查网络后重试。');
@@ -111,11 +130,17 @@ class ApiClient {
         error['message']?.toString() ?? '语音服务响应异常（HTTP $status）。');
   }
 
-  Future<dynamic> _exchange(String method, String path, Object? body,
-      Map<String, String>? query) async {
+  Future<dynamic> _exchange(
+      String method,
+      String path,
+      Object? body,
+      Map<String, String>? query,
+      void Function()? onUploaded,
+      void Function(HttpClientRequest)? onRequest) async {
     final sentToken = token;
     final uri = Uri.parse('$baseUrl$path').replace(queryParameters: query);
     final request = await _client.openUrl(method, uri);
+    onRequest?.call(request);
     request.followRedirects = false;
     request.headers.set(HttpHeaders.acceptHeader, 'application/json');
     if (sentToken != null) {
@@ -130,6 +155,10 @@ class ApiClient {
       request.headers.contentType = ContentType('audio', 'wav');
       request.contentLength = body.length;
       request.add(body);
+      if (onUploaded != null) {
+        await request.flush();
+        onUploaded();
+      }
     } else if (body != null) {
       request.headers.contentType = ContentType.json;
       request.add(utf8.encode(jsonEncode(body)));

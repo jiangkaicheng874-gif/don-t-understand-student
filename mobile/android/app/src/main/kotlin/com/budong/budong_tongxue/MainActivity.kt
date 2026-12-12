@@ -42,10 +42,7 @@ class MainActivity : FlutterActivity() {
                     "start" -> recorder.start(result)
                     "status" -> result.success(recorder.status())
                     "finish" -> recorder.finish(result)
-                    "cancel" -> {
-                        recorder.cancel()
-                        result.success(null)
-                    }
+                    "cancel" -> recorder.cancel(result)
                     else -> result.notImplemented()
                 }
             }

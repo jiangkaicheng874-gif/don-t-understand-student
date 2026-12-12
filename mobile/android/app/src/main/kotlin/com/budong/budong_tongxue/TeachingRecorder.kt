@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
@@ -25,6 +26,7 @@ internal class TeachingRecorder(private val activity: FlutterActivity) {
     private var clip: Clip? = null
 
     fun start(result: MethodChannel.Result) {
+        if (clip?.done?.count == 0L) clip = null
         if (pendingPermission != null || clip != null) {
             result.error("recording_busy", "已有录音正在处理。", null)
             return
@@ -65,12 +67,22 @@ internal class TeachingRecorder(private val activity: FlutterActivity) {
             Thread(opened::read, "teaching-mic").start()
             result.success(null)
         } catch (failure: RuntimeException) {
+            clip = null
             mic?.release()
             result.error("recording_mic_unavailable", "无法打开麦克风。", null)
         }
     }
 
-    fun status() = mapOf("level" to (clip?.level ?: 0.0), "full" to (clip?.full ?: false))
+    fun status(): Map<String, Any?> {
+        val current = clip
+        return mapOf(
+            "active" to (current?.running == true),
+            "bytes" to (current?.size ?: 0),
+            "level" to (current?.level ?: 0.0),
+            "full" to (current?.full ?: false),
+            "readError" to current?.readError,
+        )
+    }
 
     fun finish(result: MethodChannel.Result) {
         val current = clip
@@ -78,65 +90,102 @@ internal class TeachingRecorder(private val activity: FlutterActivity) {
             result.error("recording_missing", "当前没有可转写的录音。", null)
             return
         }
+        if (current.finishing) {
+            result.error("recording_busy", "这段录音正在结束。", null)
+            return
+        }
+        current.finishing = true
         current.running = false
         Thread({
             val done = current.done.await(2, TimeUnit.SECONDS)
             val wav = if (done && current.size >= 6400) current.wav() else null
             activity.runOnUiThread {
-                if (clip === current) clip = null
+                if (done && clip === current) clip = null
                 when {
                     !done -> result.error("recording_timeout", "麦克风停止超时。", null)
-                    wav == null -> result.error("recording_too_short", "录音过短，请说完一句再结束。", null)
-                    else -> result.success(wav)
+                    wav != null -> result.success(wav)
+                    current.readError != null -> result.error(
+                        "recording_interrupted", "麦克风采集已中断，没有录到足够音频。", current.readError,
+                    )
+                    else -> result.error("recording_too_short", "录音过短，请说完一句再结束。", null)
                 }
             }
         }, "teaching-mic-result").start()
     }
 
-    fun cancel() {
+    fun cancel(result: MethodChannel.Result? = null) {
         pendingPermission?.error("recording_cancelled", "录音已取消。", null)
         pendingPermission = null
-        val current = clip ?: return
+        val current = clip
+        if (current == null) {
+            result?.success(null)
+            return
+        }
         current.running = false
         Thread({
-            current.done.await(2, TimeUnit.SECONDS)
-            activity.runOnUiThread { if (clip === current) clip = null }
+            val done = current.done.await(2, TimeUnit.SECONDS)
+            activity.runOnUiThread {
+                if (done && clip === current) clip = null
+                if (done) result?.success(null)
+                else result?.error("recording_timeout", "麦克风尚未释放，请稍后再试。", null)
+            }
         }, "teaching-mic-cancel").start()
     }
 
     private class Clip(private val mic: AudioRecord) {
-        private val pcm = ByteArray(PCM_LIMIT)
+        private val pcm = ShortArray(PCM_LIMIT / 2)
         val done = CountDownLatch(1)
         @Volatile var running = true
         @Volatile var full = false
         @Volatile var level = 0.0
-        var size = 0
+        var finishing = false
+        @Volatile var readError: Int? = null
+        @Volatile var size = 0
             private set
 
         fun read() {
             try {
-                while (running && size < pcm.size) {
-                    val position = size
-                    val read = mic.read(pcm, position, minOf(3200, pcm.size - size))
-                    if (read <= 0) break
-                    size += read
+                var lastRead = SystemClock.elapsedRealtime()
+                while (running && size < PCM_LIMIT) {
+                    val start = size / 2
+                    val count = mic.read(
+                        pcm, start, minOf(1600, pcm.size - start), AudioRecord.READ_NON_BLOCKING,
+                    )
+                    if (count < 0) {
+                        readError = count
+                        break
+                    }
+                    if (count == 0) {
+                        if (SystemClock.elapsedRealtime() - lastRead >= 4000) {
+                            readError = AudioRecord.ERROR
+                            break
+                        }
+                        Thread.sleep(15)
+                        continue
+                    }
+                    lastRead = SystemClock.elapsedRealtime()
+                    size += count * 2
                     var peak = 0
-                    for (i in position until size - 1 step 2) {
-                        val sample = ((pcm[i + 1].toInt() shl 8) or
-                            (pcm[i].toInt() and 0xff))
-                        peak = maxOf(peak, abs(sample))
+                    for (sample in start until start + count) {
+                        peak = maxOf(peak, abs(pcm[sample].toInt()))
                     }
                     level = (peak / 14000.0).coerceIn(0.0, 1.0)
                 }
-                full = size == pcm.size
+                full = size == PCM_LIMIT
+            } catch (_: RuntimeException) {
+                readError = AudioRecord.ERROR
             } finally {
+                running = false
                 try {
                     mic.stop()
                 } catch (_: IllegalStateException) {
                     // The recording may have been interrupted by Android.
                 } finally {
-                    mic.release()
-                    done.countDown()
+                    try {
+                        mic.release()
+                    } finally {
+                        done.countDown()
+                    }
                 }
             }
         }
@@ -154,7 +203,7 @@ internal class TeachingRecorder(private val activity: FlutterActivity) {
             putShort(16)
             put("data".toByteArray())
             putInt(size)
-            put(pcm, 0, size)
+            asShortBuffer().put(pcm, 0, size / 2)
         }.array()
     }
 }

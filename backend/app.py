@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
 from flask import Blueprint, Flask, current_app, g, request
 from werkzeug.exceptions import HTTPException
 from werkzeug.routing import IntegerConverter
@@ -747,6 +748,9 @@ def create_app(config=None):
     app = Flask(__name__)
     app.logger.setLevel(logging.INFO)
     app.url_map.converters['id'] = RecordID
+    voice_env = dotenv_values(Path(__file__).with_name('.env'), interpolate=False)
+    for name in ('DOUBAO_API_KEY', 'DOUBAO_ASR_RESOURCE_ID', 'DOUBAO_TTS_RESOURCE_ID'):
+        app.config[name] = os.getenv(name, voice_env.get(name) or '').strip()
     app.config.from_mapping(
         DATABASE=os.getenv('APP_DB') or Path(app.instance_path) / 'classmate.sqlite3',
         AI_MODE=os.getenv('AI_MODE', 'mock'),

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
@@ -70,6 +72,7 @@ class HandwritingPanel extends StatelessWidget {
                       ? title
                       : GestureDetector(
                           behavior: HitTestBehavior.opaque,
+                          onVerticalDragStart: (_) => document.finishGesture(),
                           onVerticalDragUpdate: (details) =>
                               onResize!(details.delta.dy),
                           child: Semantics(
@@ -171,30 +174,7 @@ class HandwritingPanel extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-              child: FittedBox(
-                fit: BoxFit.contain,
-                child: SizedBox.fromSize(
-                  size: inkSize,
-                  child: Semantics(
-                    label: '手写画布',
-                    child: Listener(
-                      key: const Key('handwriting-canvas'),
-                      behavior: HitTestBehavior.opaque,
-                      onPointerDown: document.start,
-                      onPointerMove: document.move,
-                      onPointerUp: document.end,
-                      onPointerCancel: document.cancel,
-                      onPointerHover: document.hover,
-                      child: RepaintBoundary(
-                        child: CustomPaint(
-                          painter: _InkPainter(document),
-                          willChange: true,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              child: _InkViewport(document: document),
             ),
           ),
         ],
@@ -241,34 +221,126 @@ class HandwritingPanel extends StatelessWidget {
       );
 }
 
-class _InkPainter extends CustomPainter {
-  _InkPainter(this.document) : super(repaint: document);
+/// A fitted view of occupied ink, laid over an independently sized writing area.
+class _InkViewport extends StatefulWidget {
+  const _InkViewport({required this.document});
 
   final InkDocument document;
 
   @override
+  State<_InkViewport> createState() => _InkViewportState();
+}
+
+class _InkViewportState extends State<_InkViewport> {
+  Size? _size;
+  int? _layoutRevision;
+  double _scale = 1;
+  Offset _origin = Offset.zero;
+
+  @override
+  void didUpdateWidget(_InkViewport oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.document != widget.document) _layoutRevision = null;
+  }
+
+  void _fit(Size size) {
+    final document = widget.document;
+    if (size == _size && _layoutRevision == document.layoutRevision) return;
+    _size = size;
+    _layoutRevision = document.layoutRevision;
+    if (document.strokes.isEmpty) {
+      _scale = 1;
+      _origin = Offset.zero;
+      return;
+    }
+    final bounds = document.inkBounds.expandToInclude(Rect.zero);
+    const margin = 2.0;
+    _scale = math.min(
+        1,
+        math.min(
+          math.max(1, size.width - 2 * margin) / bounds.width,
+          math.max(1, size.height - 2 * margin) / bounds.height,
+        ));
+    _origin = Offset(
+      bounds.left < 0 ? margin - bounds.left * _scale : 0,
+      bounds.top < 0 ? margin - bounds.top * _scale : 0,
+    );
+  }
+
+  Offset _toInk(Offset point) {
+    final size = _size!;
+    final inside = Offset(
+        point.dx.clamp(0.0, size.width), point.dy.clamp(0.0, size.height));
+    return (inside - _origin) / _scale;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final document = widget.document;
+    return ListenableBuilder(
+      listenable: document.toolsChanged,
+      builder: (context, _) => LayoutBuilder(
+        builder: (context, constraints) {
+          _fit(constraints.biggest);
+          return Semantics(
+            label: '手写画布',
+            child: Listener(
+              key: const Key('handwriting-canvas'),
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (e) =>
+                  document.start(e, position: _toInk(e.localPosition)),
+              onPointerMove: (e) =>
+                  document.move(e, position: _toInk(e.localPosition)),
+              onPointerUp: (e) =>
+                  document.end(e, position: _toInk(e.localPosition)),
+              onPointerCancel: document.cancel,
+              onPointerHover: document.hover,
+              child: RepaintBoundary(
+                child: SizedBox.expand(
+                    child: CustomPaint(
+                  painter: _InkPainter(document, _scale, _origin),
+                )),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _InkPainter extends CustomPainter {
+  _InkPainter(this.document, this.scale, this.origin)
+      : super(repaint: document);
+
+  final InkDocument document;
+  final double scale;
+  final Offset origin;
+
+  @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    const surface = Color(0xfffbfdff);
-    final border = Paint()
-      ..color = AppColors.separator
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 3;
     canvas.save();
     canvas.clipRect(rect);
-    canvas.drawRect(rect, Paint()..color = surface);
-    final guides = Paint()
-      ..color = AppColors.neutralTint
-      ..strokeWidth = 1.4;
-    for (var y = 48.0; y < size.height; y += 48) {
+    canvas.drawColor(AppColors.paper, BlendMode.src);
+    final guides = Paint()..color = AppColors.neutralTint;
+    for (var y = 36.0; y < size.height; y += 36) {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), guides);
     }
+    canvas.save();
+    canvas.translate(origin.dx, origin.dy);
+    canvas.scale(scale);
     document.paint(canvas);
-    canvas.drawRect(rect.deflate(2), border);
+    canvas.restore();
+    canvas.drawRect(
+        rect.deflate(.5),
+        Paint()
+          ..color = AppColors.separator
+          ..style = PaintingStyle.stroke);
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_InkPainter oldDelegate) =>
-      document != oldDelegate.document;
+  bool shouldRepaint(_InkPainter old) =>
+      document != old.document || scale != old.scale || origin != old.origin;
 }

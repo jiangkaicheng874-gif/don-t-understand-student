@@ -4,7 +4,9 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 
-const inkSize = ui.Size(1000, 680);
+const legacyInkSize = ui.Size(1000, 680);
+const maxInkDimension = 65536;
+const _maxExportDimension = 1400;
 
 enum InkTool { pen, eraser }
 
@@ -47,6 +49,7 @@ class InkDocument extends ChangeNotifier {
   final _active = <InkPoint>[];
   List<InkStroke>? _beforeErase;
   ui.Picture? _completedInk;
+  ui.Rect? _inkBounds;
   int? _pointer;
   bool _penPointer = false;
   Duration? _lastPenEvent;
@@ -57,8 +60,14 @@ class InkDocument extends ChangeNotifier {
   bool _penOnly = false;
 
   int revision = 0;
+  int layoutRevision = 0;
 
   List<InkStroke> get strokes => _strokes;
+  ui.Rect get inkBounds => _inkBounds ??= _strokes.isEmpty
+      ? ui.Rect.zero
+      : _strokes
+          .map((stroke) => stroke.bounds)
+          .reduce((first, second) => first.expandToInclude(second));
   InkTool get tool => _tool;
   ui.Color get color => _color;
   double get width => _width;
@@ -100,7 +109,7 @@ class InkDocument extends ChangeNotifier {
     if (_isPen(event)) _lastPenEvent = event.timeStamp;
   }
 
-  void start(PointerDownEvent event) {
+  void start(PointerDownEvent event, {ui.Offset? position}) {
     final pen = _isPen(event);
     if (!pen) {
       if (_penOnly || event.kind != ui.PointerDeviceKind.touch) return;
@@ -121,33 +130,33 @@ class InkDocument extends ChangeNotifier {
     _penPointer = pen;
     if (pen) _lastPenEvent = event.timeStamp;
     if (_tool == InkTool.eraser) {
-      _eraseAt(event.localPosition);
+      _eraseAt(position ?? event.localPosition);
     } else {
-      _appendPoint(event);
+      _appendPoint(event, position ?? event.localPosition);
     }
   }
 
-  void move(PointerMoveEvent event) {
+  void move(PointerMoveEvent event, {ui.Offset? position}) {
     if (event.pointer != _pointer) return;
     if (_penPointer) _lastPenEvent = event.timeStamp;
     if (_tool == InkTool.eraser) {
-      _eraseAt(event.localPosition);
+      _eraseAt(position ?? event.localPosition);
     } else {
-      _appendPoint(event);
+      _appendPoint(event, position ?? event.localPosition);
     }
   }
 
-  void end(PointerUpEvent event) {
+  void end(PointerUpEvent event, {ui.Offset? position}) {
     if (event.pointer != _pointer) return;
     if (_penPointer) _lastPenEvent = event.timeStamp;
     if (_tool == InkTool.eraser) {
-      _eraseAt(event.localPosition);
+      _eraseAt(position ?? event.localPosition);
     }
     if (_active.isNotEmpty) {
-      final position = _clampPoint(event.localPosition);
-      if ((position - _active.last.position).distanceSquared >= 0.6) {
+      final point = _clampPoint(position ?? event.localPosition);
+      if ((point - _active.last.position).distanceSquared >= 0.6) {
         // Pointer-up pressure is frequently zero. Retain the last width.
-        _active.add(InkPoint(position, _active.last.pressure));
+        _active.add(InkPoint(point, _active.last.pressure));
       }
     }
     finishGesture();
@@ -192,8 +201,8 @@ class InkDocument extends ChangeNotifier {
     _penPointer = false;
   }
 
-  void _appendPoint(PointerEvent event) {
-    final position = _clampPoint(event.localPosition);
+  void _appendPoint(PointerEvent event, ui.Offset location) {
+    final position = _clampPoint(location);
     if (_active.isNotEmpty &&
         (position - _active.last.position).distanceSquared < 0.6) {
       return;
@@ -207,8 +216,8 @@ class InkDocument extends ChangeNotifier {
   }
 
   ui.Offset _clampPoint(ui.Offset p) => ui.Offset(
-        p.dx.clamp(0.0, inkSize.width),
-        p.dy.clamp(0.0, inkSize.height),
+        p.dx.clamp(0.0, maxInkDimension.toDouble()),
+        p.dy.clamp(0.0, maxInkDimension.toDouble()),
       );
 
   void _eraseAt(ui.Offset position) {
@@ -276,6 +285,7 @@ class InkDocument extends ChangeNotifier {
     revision++;
     _completedInk?.dispose();
     _completedInk = null;
+    _inkBounds = null;
   }
 
   void undo() {
@@ -302,17 +312,37 @@ class InkDocument extends ChangeNotifier {
     _publish();
   }
 
+  void refreshViewport() {
+    layoutRevision++;
+    toolsChanged.notifyListeners();
+  }
+
   void _publish() {
     notifyListeners();
-    toolsChanged.notifyListeners();
+    refreshViewport();
   }
 
   Map<String, Object?> toJson() {
     double compact(double x) => (x * 10).round() / 10;
+    // Keep the original wire format when all coordinates fit its extent.
+    final bounds = inkBounds;
+    final mightExtend = bounds.right > legacyInkSize.width ||
+        bounds.bottom > legacyInkSize.height;
+    var width = legacyInkSize.width.toInt();
+    var height = legacyInkSize.height.toInt();
+    if (mightExtend) {
+      for (final stroke in _strokes) {
+        for (final point in stroke.points) {
+          width = math.max(width, point.position.dx.ceil());
+          height = math.max(height, point.position.dy.ceil());
+        }
+      }
+    }
     return {
-      'version': 1,
-      'width': inkSize.width.toInt(),
-      'height': inkSize.height.toInt(),
+      'version':
+          width > legacyInkSize.width || height > legacyInkSize.height ? 2 : 1,
+      'width': width,
+      'height': height,
       'strokes': [
         for (final stroke in _strokes)
           {
@@ -332,7 +362,19 @@ class InkDocument extends ChangeNotifier {
   }
 
   void restore(Map ink) {
-    if (ink['version'] != 1 || ink['width'] != 1000 || ink['height'] != 680) {
+    final version = ink['version'];
+    final width = ink['width'];
+    final height = ink['height'];
+    if (width is! int ||
+        height is! int ||
+        !((version == 1 &&
+                width == legacyInkSize.width &&
+                height == legacyInkSize.height) ||
+            (version == 2 &&
+                width >= 1 &&
+                width <= maxInkDimension &&
+                height >= 1 &&
+                height <= maxInkDimension))) {
       throw const FormatException('不支持的画布尺寸');
     }
     final rows = ink['strokes'] as List;
@@ -347,14 +389,30 @@ class InkDocument extends ChangeNotifier {
         if (!position.isFinite || (pressure != null && !pressure.isFinite)) {
           throw const FormatException('笔迹坐标无效');
         }
-        points.add(InkPoint(_clampPoint(position), pressure));
+        if (version == 2 &&
+            (position.dx < 0 ||
+                position.dx > width ||
+                position.dy < 0 ||
+                position.dy > height)) {
+          throw const FormatException('笔迹超出画布坐标范围');
+        }
+        points.add(InkPoint(
+            ui.Offset(
+              position.dx.clamp(0.0, width.toDouble()),
+              position.dy.clamp(0.0, height.toDouble()),
+            ),
+            pressure));
       }
       count += points.length;
-      final width = (row['width'] as num).toDouble();
-      if (points.isEmpty || count > 48000 || width < 1 || width > 20) {
+      final strokeWidth = (row['width'] as num).toDouble();
+      if (points.isEmpty ||
+          count > 48000 ||
+          strokeWidth < 1 ||
+          strokeWidth > 20) {
         throw const FormatException('笔迹过多或格式无效');
       }
-      strokes.add(InkStroke(ui.Color(row['color'] as int), width, points));
+      strokes
+          .add(InkStroke(ui.Color(row['color'] as int), strokeWidth, points));
     }
     _resetGesture();
     _undo.clear();
@@ -366,21 +424,21 @@ class InkDocument extends ChangeNotifier {
   Future<Uint8List> exportPng() async {
     finishGesture();
     if (strokes.isEmpty) throw StateError('画布为空');
-    final paper = ui.Offset.zero & inkSize;
-    final cropped = strokes
-        .map((stroke) => stroke.bounds)
-        .reduce((a, b) => a.expandToInclude(b))
-        .inflate(24)
-        .intersect(paper);
+    final cropped = inkBounds.inflate(24);
+    final scale = math.min(
+        1.0, _maxExportDimension / math.max(cropped.width, cropped.height));
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawColor(const ui.Color(0xffffffff), ui.BlendMode.src);
+    canvas.scale(scale);
     canvas.translate(-cropped.left, -cropped.top);
     paint(canvas);
     final picture = recorder.endRecording();
     try {
-      final image =
-          await picture.toImage(cropped.width.ceil(), cropped.height.ceil());
+      final image = await picture.toImage(
+        (cropped.width * scale).ceil().clamp(1, _maxExportDimension),
+        (cropped.height * scale).ceil().clamp(1, _maxExportDimension),
+      );
       try {
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
         if (bytes == null) throw StateError('无法导出板书图片');

@@ -121,8 +121,19 @@ def dictation(session_id):
         raise ApiError(415, 'dictation_audio_required', '请上传普通话 WAV 录音。')
     request.max_content_length = MAX_WAV
     raw = request.get_data(cache=False)
-    validate_wav(raw)
     started = monotonic()
-    text = simplify_chinese.convert(service.transcribe(raw))
+    try:
+        validate_wav(raw)
+        text = simplify_chinese.convert(service.transcribe(raw))
+    except ApiError as error:
+        current_app.logger.warning(
+            'dictation stage=failed session=%d bytes=%d code=%s elapsed_ms=%d',
+            session_id, len(raw), error.code, round((monotonic() - started) * 1000),
+        )
+        raise
     elapsed = round((monotonic() - started) * 1000)
+    current_app.logger.info(
+        'dictation stage=completed session=%d bytes=%d chars=%d elapsed_ms=%d',
+        session_id, len(raw), len(text), elapsed,
+    )
     return response({'text': text, 'elapsed_ms': elapsed})

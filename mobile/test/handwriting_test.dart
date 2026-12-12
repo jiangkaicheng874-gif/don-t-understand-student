@@ -120,9 +120,12 @@ void main() {
     final bottom = find.byKey(const Key('handwriting-bottom-panel'));
     final canvas = find.byKey(const Key('handwriting-canvas'));
     final beforeHeight = tester.getSize(bottom).height;
+    final beforeCanvas = tester.getSize(canvas);
     await tester.drag(find.text('手写教学板'), const Offset(0, -42));
     await tester.pumpAndSettle();
     expect(tester.getSize(bottom).height, greaterThan(beforeHeight));
+    expect(tester.getSize(canvas).height, greaterThan(beforeCanvas.height));
+    expect(tester.getSize(canvas).width, beforeCanvas.width);
     final phoneInk = await tester
         .startGesture(tester.getCenter(canvas) - const Offset(40, 20));
     await phoneInk.moveBy(const Offset(22, 7));
@@ -141,25 +144,50 @@ void main() {
     expect(split, findsOneWidget);
     expect(find.byKey(const Key('teaching-input')), findsOneWidget);
     final beforeWidth = tester.getSize(split).width;
+    final splitCanvas = tester.getSize(canvas);
     await tester.drag(find.byKey(const Key('handwriting-split-divider')),
         const Offset(100, 0));
     await tester.pumpAndSettle();
     expect(tester.getSize(split).width, greaterThan(beforeWidth));
+    expect(tester.getSize(canvas).width, greaterThan(splitCanvas.width));
+    expect(tester.getSize(canvas).height, splitCanvas.height);
     expect(identical(paper.strokes.first, phoneStroke), isTrue);
 
     await tester.tap(find.byTooltip('全屏书写'));
     await tester.pumpAndSettle();
+    final fullscreenSize = tester.getSize(canvas);
+    expect(fullscreenSize.width, greaterThan(1250));
+    expect(fullscreenSize.height, greaterThan(590));
+    final tip = Offset(fullscreenSize.width - 24, fullscreenSize.height - 24);
     final stylus = await tester.startGesture(
-      tester.getCenter(canvas),
+      tester.getTopLeft(canvas) + tip,
       kind: PointerDeviceKind.stylus,
     );
     await stylus.moveBy(const Offset(90, -40));
     await stylus.up();
     await tester.pump();
     expect(paper.strokes.length, 2);
+    expect(paper.strokes.last.points.first.position, tip);
+    final exact = paper.toJson();
+    expect(exact['version'], 2);
+    final reopened = InkDocument()..restore(exact);
+    addTearDown(reopened.dispose);
+    expect(reopened.toJson(), exact);
     await tester.tap(find.byTooltip('退出全屏'));
     await tester.pumpAndSettle();
-    expect(paper.strokes.length, 2);
+    expect(paper.toJson(), exact);
+    final resized = tester.getSize(canvas);
+    final scale = (resized.width - 4) / paper.inkBounds.right;
+    expect(tip.dx * scale, lessThan(resized.width));
+    final target = Offset(resized.width / 2, resized.height / 3);
+    await tester.tapAt(tester.getTopLeft(canvas) + target,
+        kind: PointerDeviceKind.stylus);
+    await tester.pump();
+    final point = paper.strokes.last.points.single.position;
+    expect(point.dx * scale, closeTo(target.dx, 0.01));
+    expect(point.dy * scale, closeTo(target.dy, 0.01));
+    paper.undo();
+    await tester.pump();
     await tester.tap(find.byTooltip('收起手写板'));
     await tester.pumpAndSettle();
     expect(find.byType(HandwritingPanel), findsNothing);

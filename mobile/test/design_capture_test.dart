@@ -83,6 +83,8 @@ void main() {
       'prep',
       'teach',
       'board',
+      'board-expanded',
+      'board-fullscreen',
       'voice',
       'report',
       'profile',
@@ -97,14 +99,15 @@ void main() {
         addTearDown(tester.view.reset);
 
         final online = const {
-          'home',
-          'lessons',
-          'teach',
-          'board',
-          'report',
-          'profile',
-          'assignment'
-        }.contains(page);
+              'home',
+              'lessons',
+              'teach',
+              'board',
+              'report',
+              'profile',
+              'assignment'
+            }.contains(page) ||
+            page.startsWith('board');
         final teaching = TeachingApi(
           base!,
           client:
@@ -157,7 +160,11 @@ void main() {
               assignmentId: assignment!.id, initial: assignment),
           'progress' => TeacherProgressPage(
               assignmentId: assignment!.id, title: assignment.title),
-          'teach' || 'board' => const TeachPage(),
+          'teach' ||
+          'board' ||
+          'board-expanded' ||
+          'board-fullscreen' =>
+            const TeachPage(),
           'voice' => VoiceSettingsPage(
               api: _VoiceCatalog(api),
               preferences: VoicePreferences(api.baseUrl, 1)),
@@ -207,7 +214,7 @@ void main() {
           await tester.tap(find.text(tab).last);
           await tester.pump(const Duration(milliseconds: 400));
         }
-        if (page == 'board') {
+        if (page.startsWith('board')) {
           await tester.tap(find.byTooltip('打开手写板'));
           await tester.pump(const Duration(milliseconds: 400));
           final canvas = find.byKey(const Key('handwriting-canvas'));
@@ -222,7 +229,30 @@ void main() {
             await tester.dragFrom(
                 tester.getCenter(canvas) + Offset(x, y), Offset(dx, dy));
           }
+          if (page == 'board-expanded') {
+            if (device == 'tablet') {
+              await tester.drag(
+                find.byKey(const Key('handwriting-split-divider')),
+                const Offset(250, 0),
+              );
+            } else {
+              await tester.drag(find.text('手写教学板'), const Offset(0, -160));
+            }
+            await tester.pumpAndSettle();
+          }
+          if (page == 'board-fullscreen') {
+            await tester.tap(find.byTooltip('全屏书写'));
+            await tester.pumpAndSettle();
+          }
+          if (page != 'board') {
+            final edge = tester.getBottomRight(canvas) - const Offset(92, 54);
+            await tester.dragFrom(edge, const Offset(53, 0));
+            await tester.dragFrom(
+                edge + const Offset(10, -15), const Offset(32, 29));
+          }
           await tester.pump();
+          final surface = tester.getSize(canvas);
+          debugPrint('书写区 $device $page ${surface.width} × ${surface.height}');
         }
         expect(tester.takeException(), isNull);
         final boundary =

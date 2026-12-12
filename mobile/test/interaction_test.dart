@@ -108,19 +108,29 @@ class _Audio extends Fake implements AudioPlayer {
 }
 
 class _DraftTransport extends ApiClient {
-  _DraftTransport() : super(baseUrl: 'http://localhost');
-  int uploads = 0;
+  _DraftTransport({this.transientFailure = false})
+      : super(baseUrl: 'http://localhost');
+  final bool transientFailure;
+  final uploadBytes = <Uint8List>[];
+  int get uploads => uploadBytes.length;
   @override
   Future<dynamic> get(String path, {Map<String, String>? query}) async {
     expectSync(path, '/sessions/7/dictation');
+    if (transientFailure) {
+      throw const ApiException(0, 'timeout', '网络暂不可用');
+    }
     return {'available': true};
   }
 
   @override
-  Future<dynamic> post(String path, {Object? body}) async {
+  Future<dynamic> postWav(String path, Uint8List wav,
+      {required void Function() onUploaded}) async {
     expectSync(path, '/sessions/7/dictation');
-    expectSync(body, isA<Uint8List>());
-    uploads++;
+    uploadBytes.add(wav);
+    onUploaded();
+    if (transientFailure && uploads == 1) {
+      throw const ApiException(429, 'dictation_busy', 'Mac 正在转写另一段录音。');
+    }
     return {'text': '协方差的解释'};
   }
 }
@@ -144,6 +154,16 @@ class _ReferenceApi extends TeachingApi {
       };
 }
 
+class _VoiceTeachingApi extends _ReferenceApi {
+  _VoiceTeachingApi(this.transport);
+
+  @override
+  final ApiClient transport;
+
+  @override
+  Future<int> start(int assignment, String basis) async => 7;
+}
+
 void main() {
   testWidgets('模拟中文识别分段续接、实时草稿、编辑确认才发送', (tester) async {
     SharedPreferences.setMockInitialValues({});
@@ -159,9 +179,11 @@ void main() {
     expect(recognizer.config!.localeId, 'zh-CN');
     expect(recognizer.config!.contextualPhrases, contains('协方差'));
     expect(find.textContaining('正在听'), findsOneWidget);
-    recognizer.say('第一段中文讲解');
     recognizer.status(SpeechToText.doneStatus);
     await tester.pump(const Duration(milliseconds: 400));
+    expect(recognizer.starts, 1);
+    recognizer.say('第一段中文讲解');
+    await tester.pump(const Duration(milliseconds: 900));
     expect(recognizer.starts, 2);
     recognizer.say('第二段协方差');
     await tester.pump();
@@ -169,12 +191,12 @@ void main() {
     expect(find.byKey(const Key('teaching-send')), findsNothing);
     await tester.tap(find.text('完成识别'));
     await tester.pump();
-    expect(find.text('正在转成文字…'), findsOneWidget);
+    expect(find.text('正在识别…'), findsOneWidget);
     expect(find.byKey(const Key('teaching-send')), findsNothing);
     await tester.pump(const Duration(milliseconds: 1300));
     final input = find.byKey(const Key('teaching-input'));
     expect(tester.widget<TextField>(input).controller!.text, '第一段中文讲解 第二段协方差');
-    expect(find.textContaining('已转成文字'), findsOneWidget);
+    expect(find.textContaining('识别完成'), findsOneWidget);
     expect(find.byTooltip('发送文字'), findsOneWidget);
     expect(state.messages.where((msg) => msg.role.name == 'user'), isEmpty);
     await tester.enterText(input, '手动更正后的协方差讲解');
@@ -208,7 +230,7 @@ void main() {
       channel,
       (call) async {
         methods.add(call.method);
-        if (call.method == 'finish') return Uint8List(100);
+        if (call.method == 'finish') return Uint8List(6500);
         return null;
       },
     );
@@ -241,6 +263,86 @@ void main() {
         reason: '${dictation.error} · ${dictation.diagnostic}');
     expect(drafts, ['协方差的解释']);
     expect(dictation.hasDraft, isTrue);
+  });
+
+  testWidgets('探测超时仍用 Mac 录音，服务繁忙后可重试同一段 WAV', (tester) async {
+    const channel = MethodChannel('budong/teaching_recording');
+    final methods = <String>[];
+    final wav = Uint8List(6500);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      methods.add(call.method);
+      return call.method == 'finish' ? wav : null;
+    });
+    final transport = _DraftTransport(transientFailure: true);
+    final speech = _Recognizer();
+    final dictation = Dictation(speech: speech, supported: true);
+    addTearDown(transport.close);
+    addTearDown(dictation.dispose);
+    final stages = <DictationStage>[];
+    dictation.addListener(() => stages.add(dictation.stage));
+    final draft = <String>[];
+    await dictation.begin(draft.add, mac: MacDictation(transport, 7));
+    await dictation.finish();
+    expect(speech.starts, 0);
+    expect(dictation.canRetryUpload, isTrue);
+    expect(dictation.error, contains('正在转写'));
+    expect(draft, isEmpty);
+    await dictation.retryUpload();
+    expect(methods, ['start', 'finish']);
+    expect(transport.uploadBytes, [wav, wav]);
+    expect(draft, ['协方差的解释']);
+    expect(dictation.canRetryUpload, isFalse);
+    expect(
+        stages,
+        containsAllInOrder([
+          DictationStage.recording,
+          DictationStage.stopping,
+          DictationStage.uploading,
+          DictationStage.recognizing,
+          DictationStage.failed,
+          DictationStage.uploading,
+          DictationStage.recognizing,
+          DictationStage.complete,
+        ]));
+  });
+
+  testWidgets('应用切到后台会收尾当前 Mac 录音并保留草稿', (tester) async {
+    const channel = MethodChannel('budong/teaching_recording');
+    final methods = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      methods.add(call.method);
+      return call.method == 'finish' ? Uint8List(6500) : null;
+    });
+    SharedPreferences.setMockInitialValues({});
+    final transport = _DraftTransport();
+    final state = AppState(api: _VoiceTeachingApi(transport));
+    final dictation = Dictation(supported: true);
+    addTearDown(state.dispose);
+    await state.startRemoteSession('先讲定义', assignmentId: 1);
+    await tester.pumpWidget(AppScope(
+        state: state,
+        child: MaterialApp(home: TeachPage(dictation: dictation))));
+    await tester.tap(find.byTooltip('开始录音'));
+    await tester.pumpAndSettle();
+    expect(find.text('录音中'), findsOneWidget);
+    for (final phase in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(phase);
+    }
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('teaching-input'));
+    expect(tester.widget<TextField>(input).controller!.text, '协方差的解释');
+    expect(methods, containsAllInOrder(['start', 'finish']));
+    expect(methods, isNot(contains('cancel')));
+    expect(transport.uploads, 1);
   });
 
   test('音色速率音调和自动朗读按地址、账号及角色保存', () async {

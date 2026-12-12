@@ -81,6 +81,25 @@ class BoardTest(unittest.TestCase):
         self.f.restart()
         self.assertEqual(self.f.call('GET', board, self.f.student), data)
 
+    @patch('app.agent_reply', return_value='我看到了扩展板书。')
+    def test_extended_vector_reopens_exactly_and_old_clients_get_uniform_fit(self, agent):
+        source = self.body['board']['ink']
+        source.update(version=2, width=1500, height=860)
+        source['strokes'][0]['points'].append([1320, 750, 0.5])
+        path = self.session + '/messages'
+        data = self.f.call('POST', path, self.f.student, self.body, expected=201)
+        board = f'{path}/{data[0]["id"]}/board'
+        self.f.restart()
+        exact = self.f.call('GET', board + '?ink_version=2', self.f.student)['ink']
+        self.assertEqual(exact, source)
+        preview = self.f.call('GET', board, self.f.student)['ink']
+        self.assertEqual(preview['version'], 1)
+        self.assertEqual(preview['strokes'][0]['points'][-1], [880.0, 500.0, 0.5])
+        broken = deepcopy(self.body)
+        broken['request_id'] = 'invalid-extended-board'
+        broken['board']['ink']['width'] = 1200
+        self.f.call('POST', path, self.f.student, broken, expected=400)
+
     @patch('app.agent_reply', side_effect=TutorUnavailable)
     def test_unconfirmed_or_failed_turn_has_no_attachment_or_partial_chat(self, agent):
         path = self.session+'/messages'

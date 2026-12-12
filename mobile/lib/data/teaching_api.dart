@@ -109,7 +109,9 @@ class TeachingApi {
 
   Future<Map> board(int session, int message, {required bool preview}) async =>
       await transport.get('/sessions/$session/messages/$message/board',
-          query: preview ? const {'preview': '1'} : null) as Map;
+          query: preview
+              ? const {'preview': '1'}
+              : const {'ink_version': '2'}) as Map;
 
   Future<List> _send(int session, String id, String text, int? quoteId) async =>
       await _call('POST', '/sessions/$session/messages', {

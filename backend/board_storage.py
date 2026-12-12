@@ -17,6 +17,7 @@ from board_vision import MAX_PNG, checked_png, normalize_blocks
 from db import get_db, utc_now, write_transaction
 
 MAX_INK = 700_000
+MAX_INK_DIMENSION = 65536
 MAX_MESSAGE = 2_300_000
 ASSET_NAME = re.compile(r'([0-9a-f]{32})\.(?:png|json)(?:\.tmp)?')
 
@@ -37,8 +38,13 @@ class Board:
 
 def check_ink(ink):
     try:
-        if (not isinstance(ink, dict) or ink.get('version') != 1 or ink.get('width') != 1000
-                or ink.get('height') != 680):
+        if not isinstance(ink, dict):
+            raise ValueError
+        version, canvas_width, canvas_height = ink['version'], ink['width'], ink['height']
+        if (type(version) is not int or type(canvas_width) is not int or type(canvas_height) is not int
+                or not ((version == 1 and (canvas_width, canvas_height) == (1000, 680))
+                        or (version == 2 and 1 <= canvas_width <= MAX_INK_DIMENSION
+                            and 1 <= canvas_height <= MAX_INK_DIMENSION))):
             raise ValueError
         strokes = ink['strokes']
         if not isinstance(strokes, list) or not 1 <= len(strokes) <= 1000:
@@ -60,7 +66,7 @@ def check_ink(ink):
                     raise ValueError
                 x, y, pressure = point
                 if (type(x) not in (int, float) or type(y) not in (int, float)
-                        or not 0 <= x <= 1000 or not 0 <= y <= 680
+                        or not 0 <= x <= canvas_width or not 0 <= y <= canvas_height
                         or (pressure is not None and
                             (type(pressure) not in (int, float) or not math.isfinite(pressure) or not 0 <= pressure <= 1))):
                     raise ValueError
@@ -215,6 +221,19 @@ def clean_orphans():
 board_api = Blueprint('board_assets', __name__, url_prefix='/api/v1')
 
 
+def legacy_preview_ink(ink):
+    """Offer an editable, proportionally fitted copy to pre-V0.3.5 clients."""
+    scale = min(1.0, 1000 / ink['width'], 680 / ink['height'])
+    return {
+        'version': 1, 'width': 1000, 'height': 680,
+        'strokes': [{**stroke,
+                     'width': max(1, stroke['width'] * scale),
+                     'points': [[round(x * scale, 2), round(y * scale, 2), pressure]
+                                for x, y, pressure in stroke['points']]}
+                    for stroke in ink['strokes']],
+    }
+
+
 @board_api.get('/sessions/<id:session_id>/messages/<id:message_id>/board')
 @authenticated('student')
 def fetch_board(session_id, message_id):
@@ -232,7 +251,9 @@ def fetch_board(session_id, message_id):
                 'blocks': json.loads(row['transcript']), 'mode': row['mode'],
                 'voice_text': row['voice_text'], 'created_at': row['created_at']}
         if request.args.get('preview') != '1':
-            data['ink'] = json.loads((root / f'{key}.json').read_text(encoding='utf-8'))
+            ink = json.loads((root / f'{key}.json').read_text(encoding='utf-8'))
+            original = request.args.get('ink_version') == '2'
+            data['ink'] = ink if original or ink['version'] == 1 else legacy_preview_ink(ink)
     except (OSError, ValueError):
         raise ApiError(404, 'board_missing_asset', '板书文件暂不可用。') from None
     return response(data)

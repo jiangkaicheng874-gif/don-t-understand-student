@@ -89,6 +89,10 @@ PYRUN
 
 run() {
   local host agent_port agent_pid='' flask_pid='' discovery_pid=''
+  local -a flask_options=(--app app)
+  if [[ -f "$root/backend/.env" ]]; then
+    flask_options=(--env-file "$root/backend/.env" "${flask_options[@]}")
+  fi
   host=${TABLET_HOST:-$(ipconfig getifaddr en0 2>/dev/null || ifconfig en0 | awk '$1=="inet" {print $2; exit}')}
   [[ -n "$host" ]] || { echo '请先连接 Wi-Fi，或用 TABLET_HOST 指定 Mac 的局域网地址。' >&2; return 1; }
   "$agent_py" -c 'from agent.llm import LLMConfig; LLMConfig.from_env()'
@@ -135,7 +139,7 @@ PYPORT
 
   export AI_MODE=agent AI_AGENT_STATEFUL=1 AI_AGENT_URL="http://127.0.0.1:$agent_port/teaching"
   export AI_AGENT_API_KEY="$("$agent_py" -c 'import secrets; print(secrets.token_urlsafe(32))')"
-  (cd backend && "$backend_py" -m flask --app app seed-demo)
+  (cd backend && "$backend_py" -m flask "${flask_options[@]}" seed-demo)
   "$agent_py" -m agent.service --port "$agent_port" --mode "$mode" &
   agent_pid=$!
   local ready=0
@@ -145,7 +149,7 @@ PYPORT
     sleep 0.1
   done
   [[ "$ready" == 1 ]] || { echo 'Agent 启动超时' >&2; exit 1; }
-  (cd backend && PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec "$backend_py" -m flask --app app run --no-debugger --no-reload --host "$host" --port "$port") &
+  (cd backend && PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" exec "$backend_py" -m flask "${flask_options[@]}" run --no-debugger --no-reload --host "$host" --port "$port") &
   flask_pid=$!
   for ((i=0; i<50; i++)); do
     kill -0 "$flask_pid" 2>/dev/null || exit 1

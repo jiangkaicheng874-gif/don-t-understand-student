@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../theme/app_theme.dart';
@@ -49,7 +51,10 @@ class _HandwritingDockState extends State<HandwritingDock> {
         ),
       ),
     ));
-    if (mounted) document.finishGesture();
+    if (mounted) {
+      document.finishGesture();
+      document.refreshViewport();
+    }
   }
 
   Widget _panel({ValueChanged<double>? resize}) => HandwritingPanel(
@@ -67,17 +72,18 @@ class _HandwritingDockState extends State<HandwritingDock> {
       final height = bounds.maxHeight;
       final split = widget.open && AppLayout.isSplit(context, width: width);
       final bottom = widget.open && !split && !widget.keyboardVisible;
-      final maxWidthFraction = ((width - 355) / width).clamp(.34, .66);
-      final panelWidth = width * _widthFraction.clamp(.34, maxWidthFraction);
-      final minChatHeight = widget.recording ? 265 : 218;
+      final minPanel = math.min(240.0, width * .35);
+      final maxPanel = math.max(minPanel, width - 320 - AppSpace.lg);
+      final panelWidth = (width * _widthFraction).clamp(minPanel, maxPanel);
+      final minChatHeight = widget.recording ? 312 : 218;
+      final minPanelHeight = widget.actions == null ? 155.0 : 196.0;
+      final maxPanelHeight = math.max(0.0, height - minChatHeight);
       final panelHeight = (height * _heightFraction)
-          .clamp(0.0, (height - minChatHeight).clamp(0.0, height));
+          .clamp(math.min(minPanelHeight, maxPanelHeight), maxPanelHeight);
       void resizeWidth(double delta) {
         setState(() {
           _widthFraction =
-              ((_widthFraction.clamp(.34, maxWidthFraction) * width + delta) /
-                      width)
-                  .clamp(.34, maxWidthFraction);
+              (panelWidth + delta).clamp(minPanel, maxPanel) / width;
         });
       }
 
@@ -97,6 +103,7 @@ class _HandwritingDockState extends State<HandwritingDock> {
               child: GestureDetector(
                 key: const Key('handwriting-split-divider'),
                 behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) => widget.document.finishGesture(),
                 onHorizontalDragUpdate: (details) =>
                     resizeWidth(details.delta.dx),
                 child: const SizedBox(
@@ -123,15 +130,16 @@ class _HandwritingDockState extends State<HandwritingDock> {
           key: const ValueKey('handwriting-chat-layout'),
           child: Column(children: [
             Expanded(child: widget.chat),
-            if (bottom && panelHeight >= (widget.actions == null ? 135 : 176))
+            if (bottom && panelHeight >= minPanelHeight)
               SizedBox(
                 key: const Key('handwriting-bottom-panel'),
-                height: panelHeight,
+                height: panelHeight.toDouble(),
                 width: double.infinity,
                 child: _panel(
                   resize: (delta) => setState(() {
-                    _heightFraction =
-                        ((panelHeight - delta) / height).clamp(.24, .68);
+                    _heightFraction = (panelHeight - delta)
+                            .clamp(minPanelHeight, maxPanelHeight) /
+                        height;
                   }),
                 ),
               )

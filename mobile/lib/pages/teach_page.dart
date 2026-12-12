@@ -195,12 +195,10 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
         state == AppLifecycleState.detached) {
       _board.finishGesture();
       _flushDraft();
-      if (_dictation.recording) {
-        if (_dictation.usingMac) {
-          _dictation.cancel();
-        } else {
-          unawaited(_dictation.finish());
-        }
+      if (state == AppLifecycleState.detached) {
+        _dictation.cancel();
+      } else if (_dictation.recording) {
+        unawaited(_dictation.finish());
       }
       unawaited(_playback.stop());
     }
@@ -235,7 +233,11 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
     setState(() => _openingMic = true);
     _focus.unfocus();
     try {
-      await _playback.stop();
+      try {
+        await _playback.stop().timeout(const Duration(seconds: 3));
+      } catch (_) {
+        // Keep the microphone available if native playback cleanup stalls.
+      }
       if (!mounted) return;
       final service = state.api;
       final session = state.remoteSessionId;
@@ -513,22 +515,28 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
 
   Widget _recordingPanel() {
     final finishing = _dictation.finalizing;
-    final waiting = _dictation.starting || !_dictation.recording;
     final elapsed = _dictation.elapsed.inSeconds;
-    final title = finishing
-        ? '正在转成文字…'
-        : waiting
-            ? '正在准备麦克风…'
-            : _dictation.full
-                ? '录音已满 60 秒'
-                : '录音中 · $elapsed 秒';
-    final instruction = finishing ? '完成后会填入输入框。' : '讲完后点「完成识别」，检查文字后再发送。';
+    final title = switch (_dictation.stage) {
+      DictationStage.recording => _dictation.full ? '录音已满 60 秒' : '录音中',
+      DictationStage.stopping => '正在结束录音…',
+      DictationStage.uploading => '正在上传录音…',
+      DictationStage.recognizing => '正在识别…',
+      _ => '正在准备麦克风…',
+    };
+    final instruction = finishing
+        ? '完成后会填入输入框。'
+        : _dictation.recording
+            ? '已录 $elapsed 秒。讲完后点「完成识别」。'
+            : '如有权限提示，请允许使用麦克风。';
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title, style: AppText.headline),
+        Semantics(
+            liveRegion: true, child: Text(title, style: AppText.headline)),
         Text(instruction, style: AppText.footnote),
-        if (_dictation.recording && !_dictation.full)
+        if (finishing)
+          const LinearProgressIndicator()
+        else if (_dictation.recording && !_dictation.full)
           LinearProgressIndicator(value: _dictation.level),
         if (_dictation.preview.isNotEmpty && !finishing)
           Text(_dictation.preview,
@@ -685,26 +693,40 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
                   ),
                 if (_recording || _openingMic) _recordingPanel(),
                 if (_dictation.hasDraft && !_recording)
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
                         AppSpace.lg, AppSpace.sm, AppSpace.lg, 0),
-                    child: Text('已转成文字，可编辑后发送。', style: AppText.footnote),
+                    child: Semantics(
+                        liveRegion: true,
+                        child: const Text('识别完成，可编辑后发送。',
+                            style: AppText.footnote)),
                   ),
                 if (_dictation.error case final String error)
                   Padding(
                     padding: const EdgeInsets.all(AppSpace.sm),
-                    child: AppNotice(
-                      error,
-                      error: true,
-                      action: _dictation.diagnostic.isEmpty
-                          ? null
-                          : IconButton(
-                              tooltip: '录音诊断',
-                              icon: const Icon(Icons.info_outline),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Semantics(
+                              liveRegion: true,
+                              child: AppNotice(error, error: true)),
+                          Wrap(spacing: AppSpace.xs, children: [
+                            TextButton(
+                              onPressed: !_canCompose
+                                  ? null
+                                  : _dictation.canRetryUpload
+                                      ? _dictation.retryUpload
+                                      : () => _record(state),
+                              child: Text(
+                                  _dictation.canRetryUpload ? '重试识别' : '重新录音'),
+                            ),
+                            TextButton(
                               onPressed: () => _showDiagnostic(
                                   '录音诊断', _dictation.diagnostic),
+                              child: const Text('录音诊断'),
                             ),
-                    ),
+                          ]),
+                        ]),
                   ),
                 TextField(
                   key: const Key('teaching-input'),
@@ -902,7 +924,7 @@ class _TeachPageState extends State<TeachPage> with WidgetsBindingObserver {
         document: _board,
         actions: (context) => _boardActions(context, state),
         open: _boardOpen,
-        recording: _recording,
+        recording: _recording || _openingMic || _dictation.error != null,
         keyboardVisible: MediaQuery.viewInsetsOf(context).bottom > 0,
         onClose: _toggleBoard,
         reference: showSide && _reference != null

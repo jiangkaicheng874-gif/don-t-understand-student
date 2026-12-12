@@ -14,9 +14,7 @@ import 'package:budong_tongxue/state/app_state.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:budong_tongxue/interaction/dictation.dart';
-import 'package:budong_tongxue/interaction/mac_dictation.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:budong_tongxue/data/api_client.dart';
 
 class _RealHttp extends HttpOverrides {}
 
@@ -110,44 +108,81 @@ void main() {
 
   final base = Platform.environment['LIVE_TEACHING_BASE_URL'];
   final wavPath = Platform.environment['LIVE_DICTATION_WAV'];
-  testWidgets('Flutter 上传录音到 Mac Whisper，返回草稿且会话消息不增加', (tester) async {
+  final secondWavPath = Platform.environment['LIVE_DICTATION_WAV_SECOND'];
+  final longWavPath = Platform.environment['LIVE_DICTATION_WAV_LONG'];
+  final firstExpected = Platform.environment['LIVE_DICTATION_EXPECT'] ?? '为什么';
+  testWidgets('讲题页上传真实音频到 Mac Whisper，连录三段并回填同一个草稿', (tester) async {
     const channel = MethodChannel('budong/teaching_recording');
-    final wav = File(wavPath!).readAsBytesSync();
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      channel,
-      (call) async => call.method == 'finish' ? wav : null,
-    );
-    final client = ApiClient(
-      baseUrl: base!,
-      client: HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp()),
-    );
-    final dictation = Dictation(supported: true);
-    addTearDown(client.close);
-    addTearDown(dictation.dispose);
-    await tester.runAsync(() async {
-      final login = await client.post('/auth/login', body: {
-        'username': 'demo_student',
-        'password': 'Demo123456',
-      }) as Map;
-      client.token = login['access_token'] as String;
-      final session = await client.post('/practice/sessions', body: {
-        'topic': '语音输入联调',
-        'requirements': '仅验证转写',
-        'basis': 'normal',
-        'request_id': 'dictation-${DateTime.now().microsecondsSinceEpoch}',
-      }) as Map;
-      final sessionId = session['id'] as int;
-      final before = await client.get('/sessions/$sessionId/messages');
-      final drafts = <String>[];
-      for (var i = 0; i < 2; i++) {
-        await dictation.begin(drafts.add, mac: MacDictation(client, sessionId));
-        expect(dictation.usingMac, isTrue, reason: dictation.diagnostic);
-        await dictation.finish();
-        expect(drafts, hasLength(i + 1), reason: dictation.error);
-        expect(drafts.last, contains('为什么'));
+    final clips = [
+      (File(wavPath!).readAsBytesSync(), firstExpected),
+      (
+        File(secondWavPath ?? wavPath).readAsBytesSync(),
+        secondWavPath == null ? firstExpected : 'data'
+      ),
+      if (longWavPath != null)
+        (File(longWavPath).readAsBytesSync(), firstExpected),
+    ];
+    var captured = 0;
+    var opened = 0;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel,
+        (call) async {
+      if (call.method == 'start') {
+        opened++;
+        return null;
       }
-      expect(await client.get('/sessions/$sessionId/messages'), before);
+      if (call.method == 'finish') return clips[captured++].$1;
+      if (call.method == 'status') return {'active': true, 'level': 0.2};
+      return null;
     });
+    final client =
+        HttpOverrides.runWithHttpOverrides(HttpClient.new, _RealHttp());
+    final api = TeachingApi(base!, client: client);
+    final state = AppState(api: api);
+    final dictation = Dictation(supported: true);
+    addTearDown(state.dispose);
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = const Size(390, 840);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.runAsync(() async {
+      await api.signIn('demo_student', 'Demo123456');
+      await state.startPractice('语音输入联调', '仅验证转写');
+    });
+    final session = state.remoteSessionId!;
+    final before = await tester.runAsync(() => api.history(session));
+    await tester.pumpWidget(AppScope(
+        state: state,
+        child: MaterialApp(home: TeachPage(dictation: dictation))));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('teaching-input'));
+    String draft() => tester.widget<TextField>(input).controller!.text;
+    await tester.enterText(input, '保留原来草稿');
+    await tester.pump();
+    for (final (wav, expected) in clips) {
+      final previous = draft();
+      await tester.runAsync(() async {
+        await tester.tap(find.byTooltip('开始录音'));
+        await Future<void>.delayed(const Duration(milliseconds: 130));
+      });
+      await _eventually(tester, () => find.text('录音中').evaluate().isNotEmpty);
+      final timer = Stopwatch()..start();
+      await tester.runAsync(() async {
+        await tester.tap(find.text('完成识别'));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      });
+      await _eventually(
+          tester, () => dictation.hasDraft || dictation.error != null);
+      expect(dictation.error, isNull, reason: dictation.diagnostic);
+      expect(draft(), startsWith('$previous\n'));
+      final added = draft().substring(previous.length + 1);
+      expect(added.toLowerCase(), contains(expected));
+      debugPrint(
+          '实际转写 ${wav.length} 字节 · ${timer.elapsedMilliseconds} ms · $added');
+    }
+    expect(opened, clips.length);
+    expect(captured, clips.length);
+    expect(await tester.runAsync(() => api.history(session)), before);
+    expect(tester.takeException(), isNull);
   }, skip: base == null || wavPath == null);
 
   testWidgets('Flutter 手写画布经真实视觉转录、确认后发给 Agent 并载入板书', (tester) async {
@@ -168,13 +203,18 @@ void main() {
         AppScope(state: state, child: const MaterialApp(home: TeachPage())));
     await tester.tap(find.byTooltip('打开手写板'));
     await tester.pumpAndSettle();
-    final home = tester.getCenter(find.byKey(const Key('handwriting-canvas')));
+    await tester.tap(find.byTooltip('全屏书写'));
+    await tester.pumpAndSettle();
+    final canvas = find.byKey(const Key('handwriting-canvas'));
+    final home = tester.getBottomRight(canvas) - const Offset(80, 120);
     final pointer = await tester.startGesture(home - const Offset(40, 28));
     await pointer.moveBy(const Offset(22, 0));
     await pointer.moveBy(const Offset(-24, 39));
     await pointer.moveBy(const Offset(28, 0));
     await pointer.up();
     await tester.pump();
+    await tester.tap(find.byTooltip('退出全屏'));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await tester.tap(find.text('识别板书'));
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -219,6 +259,7 @@ void main() {
       () => api.board(state.remoteSessionId!, user.id!, preview: false),
     );
     expect(board!['blocks'][0]['content'], '2+5=9');
+    expect(board['ink']['version'], 2);
     expect(board['ink']['strokes'], hasLength(1));
     expect(board['mode'], 'reference');
     await _eventually(
