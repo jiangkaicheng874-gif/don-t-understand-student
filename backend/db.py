@@ -7,6 +7,8 @@ import click
 from flask import current_app, g
 from werkzeug.security import generate_password_hash
 
+import migrations
+
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
@@ -38,11 +40,15 @@ def write_transaction():
 def initialize():
     schema = '\n'.join(
         Path(__file__).with_name(filename).read_text(encoding='utf-8')
-        for filename in ('schema.sql', 'week2.sql', 'agent_state.sql', 'interaction.sql', 'board.sql')
+        for filename in ('schema.sql', 'week2.sql', 'week3.sql', 'agent_state.sql', 'interaction.sql', 'board.sql')
     )
     db = get_db()
     db.execute('PRAGMA journal_mode = WAL')
     db.executescript('BEGIN IMMEDIATE;\n' + schema + '\nCOMMIT;')
+    # week3.sql only creates new tables. Columns added to existing V0.2 tables
+    # are checked and applied idempotently, preserving all existing rows.
+    with write_transaction() as db:
+        migrations.apply(db)
 
 
 def register(app):

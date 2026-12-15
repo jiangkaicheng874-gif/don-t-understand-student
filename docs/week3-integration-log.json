@@ -1,0 +1,60 @@
+{
+  "service": "Flask HTTP + SQLite (real server socket)",
+  "ai_mode": "mock",
+  "steps": [
+    {
+      "step": "auth_and_assignment",
+      "assignment_id": 1,
+      "class_id": 1
+    },
+    {
+      "step": "pretest",
+      "student_level": "weak",
+      "student_score_percent": 50.0,
+      "peer_level": "strong",
+      "peer_score_percent": 100.0
+    },
+    {
+      "step": "experiment_grouping",
+      "experiment_id": 1
+    },
+    {
+      "step": "learning",
+      "student_basis": "weak",
+      "evaluation_source": "mock"
+    },
+    {
+      "step": "posttest",
+      "student_score_percent": 100.0,
+      "student_accuracy_percent": 100.0,
+      "peer_score_percent": 100.0
+    },
+    {
+      "step": "student_report",
+      "pretest": 50.0,
+      "posttest": 100.0,
+      "learning_gain": 50.0,
+      "has_ai_section": true,
+      "has_human_evaluation": true
+    },
+    {
+      "step": "teacher_analytics_and_export",
+      "dashboard_counts": {
+        "assignments": 1,
+        "classes": 2,
+        "courses": 1,
+        "student_enrollments": 3,
+        "students": 3
+      },
+      "class_pretest_average": 75.0,
+      "class_posttest_average": 100.0,
+      "experiment_participants": 2,
+      "anonymized": true
+    }
+  ],
+  "persistence": {
+    "report_learning_gain_after_restart": 50.0,
+    "experiment_status_after_restart": "completed",
+    "experiment_participant_count_after_restart": 2
+  }
+}

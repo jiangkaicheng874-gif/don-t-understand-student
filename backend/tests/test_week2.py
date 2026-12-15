@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import sqlite3
@@ -178,10 +179,11 @@ class WeekTwoTest(unittest.TestCase):
 
     def test_additive_upgrade_preserves_week_one_database(self):
         legacy = self.config['DATABASE'].with_name('legacy.sqlite3')
-        with sqlite3.connect(legacy) as db:
+        with contextlib.closing(sqlite3.connect(legacy)) as db:
             db.executescript(Path(__file__).resolve().parents[1].joinpath('schema.sql').read_text(encoding='utf-8'))
             db.execute("INSERT INTO users VALUES (13, 'existing', '历史账号', 'teacher', 'stored-hash')")
             db.execute("INSERT INTO courses VALUES (7, 13, '已有课程')")
+            db.commit()
         self.config['DATABASE'] = legacy
         for _ in range(2):
             self.restart()

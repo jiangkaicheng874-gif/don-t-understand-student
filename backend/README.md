@@ -16,6 +16,7 @@ python3 -m venv .venv
 
 ```bash
 .venv/bin/python demo.py --week2
+.venv/bin/python smoke_week3.py
 .venv/bin/python -m unittest discover -s tests -v
 ```
 
@@ -36,7 +37,7 @@ python3 -m venv .venv
 
 ## 前端联调
 
-登录与讲题见 [第一周联调接口](API.md)，测验、报告、分组和智能体接入见 [第二周联调接口](WEEK2_API.md)。本机使用 `http://127.0.0.1:8000/api/v1`。Android 模拟器通常通过 `http://10.0.2.2:8000/api/v1` 访问宿主机。真机联调时，可在局域网内将监听地址改为 `0.0.0.0` 并使用电脑的局域网 IP。Flutter Web 联调时，通过 `APP_CORS_ORIGINS` 指定浏览器页面的来源，多个来源用逗号分隔，例如 `http://localhost:3000`。
+登录与讲题见 [第一周联调接口](API.md)，测验、报告、分组和智能体接入见 [第二周联调接口](WEEK2_API.md)，认知前测、学习报告、教师学情和教学实验见 [V0.4 接口](WEEK3_API.md)。本机使用 `http://127.0.0.1:8000/api/v1`。Android 模拟器通常通过 `http://10.0.2.2:8000/api/v1` 访问宿主机。真机联调时，可在局域网内将监听地址改为 `0.0.0.0` 并使用电脑的局域网 IP。Flutter Web 联调时，通过 `APP_CORS_ORIGINS` 指定浏览器页面的来源，多个来源用逗号分隔，例如 `http://localhost:3000`。
 
 | 环境变量 | 用途 |
 | --- | --- |
@@ -61,6 +62,15 @@ python3 -m venv .venv
 - 第二周数据库是增量升级。启动时自动执行 `schema.sql` 和 `week2.sql`，保留第一周数据。未配置实验的已有作业沿用讲题模式。
 - 自动化测试覆盖第一周回归以及两组学习闭环、评分与重试、权限、数据库升级、智能体异常和评价入库。HTTP 演示可复现两组流程。
 - Flutter 在线讲题和本仓库 Agent 可按[联调说明](../docs/agent-integration.md)启动；默认模拟模式仍可独立使用。
+
+## V0.4 交付状态
+
+- 新增独立认知前测、集中阈值配置、三认知维度成绩、认知档案和 weak/normal/strong 基础水平映射。完成前测的作业讲题会话以认知档案为准；未完成前测时仍可手动选择基础水平，自由讲题不受影响。
+- 后测支持单题知识点、认知维度、分值、按分值计分、作答时间和历史成绩；前后测数据表相互独立，正确答案只对教师返回。
+- 学习报告新增客观数据、AI 学习状态、人类学习评价三部分，明确区分前后测成绩与 AI 生成评价，缺失样本保持 `null`。
+- 新增教师工作台、作业学情、班级学情、跨作业教学实验、分组统计和匿名化 CSV/JSON 导出。
+- 数据库迁移为幂等增量升级；`smoke_week3.py` 使用真实 Flask HTTP 与 SQLite 跑通前后测、报告、实验和重启持久化；自动化测试覆盖兼容迁移与权限。
+- 详细接口、迁移和联调记录见 [WEEK3_API.md](WEEK3_API.md)、[week3-migration.md](../docs/week3-migration.md)、[C同学第3周交付说明](../docs/C同学-第3周交付说明.md)。
 
 ## 安卓讲题的普通话转写
 

@@ -1,0 +1,18 @@
+..[2026-12-15 00:43:42,064] WARNING in app: teaching turn failed cause=URLError upstream_http=-
+..[2026-12-15 00:43:44,077] WARNING in app: teaching turn failed cause=URLError upstream_http=-
+.....[2026-12-15 00:43:50,707] INFO in board_vision: board vision status=ok bytes=639 elapsed_ms=0 usage={'total_tokens': 31}
+.[2026-12-15 00:43:51,770] WARNING in app: teaching turn failed cause=NoneType upstream_http=-
+......[2026-12-15 00:43:57,487] WARNING in speech: speech stage=retry voice=zh-CN-YunxiNeural cause=NoAudioReceived status=None
+[2026-12-15 00:43:57,694] INFO in speech: speech stage=ready voice=zh-CN-YunxiNeural cache=miss elapsed_ms=208 bytes=14
+[2026-12-15 00:43:57,699] INFO in speech: speech stage=ready voice=zh-CN-YunxiNeural cache=hit elapsed_ms=0 bytes=14
+.[2026-12-15 00:43:58,766] INFO in speech: speech stage=ready voice=zh-CN-XiaoxiaoNeural cache=miss elapsed_ms=2 bytes=14
+[2026-12-15 00:43:58,772] INFO in speech: speech stage=ready voice=zh-CN-XiaoxiaoNeural cache=miss elapsed_ms=1 bytes=14
+[2026-12-15 00:43:58,778] INFO in speech: speech stage=ready voice=zh-CN-XiaoxiaoNeural cache=hit elapsed_ms=0 bytes=14
+[2026-12-15 00:43:58,785] WARNING in speech: speech stage=upstream voice=zh-CN-XiaoxiaoNeural cause=OSError status=- chars=19
+[2026-12-15 00:43:58,785] WARNING in speech: speech stage=failed voice=zh-CN-XiaoxiaoNeural cause=speech_upstream_failed elapsed_ms=2
+..[2026-12-15 00:44:01,288] WARNING in app: teaching turn failed cause=URLError upstream_http=-
+.........
+----------------------------------------------------------------------
+Ran 28 tests in 38.720s
+
+OK

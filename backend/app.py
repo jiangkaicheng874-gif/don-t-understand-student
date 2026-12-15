@@ -337,12 +337,22 @@ def assignment_progress(assignment_id):
                                     WHERE s.student_id = u.id AND s.assignment_id = ?)
                           THEN 'in_progress'
                        WHEN p.updated_at IS NOT NULL THEN 'plan_saved'
-                       ELSE 'not_started' END AS status
+                       ELSE 'not_started' END AS status,
+                  EXISTS (SELECT 1 FROM pretest_attempts pa
+                          WHERE pa.assignment_id = ? AND pa.student_id = u.id) AS pretest_started,
+                  EXISTS (SELECT 1 FROM pretest_attempts pa
+                          WHERE pa.assignment_id = ? AND pa.student_id = u.id AND pa.completed_at IS NOT NULL)
+                      AS pretest_completed,
+                  EXISTS (SELECT 1 FROM quiz_attempts qa
+                          WHERE qa.assignment_id = ? AND qa.student_id = u.id) AS quiz_started,
+                  EXISTS (SELECT 1 FROM quiz_attempts qa
+                          WHERE qa.assignment_id = ? AND qa.student_id = u.id AND qa.completed_at IS NOT NULL)
+                      AS quiz_completed
            FROM enrollments e JOIN users u ON u.id = e.student_id
            LEFT JOIN lesson_plans p ON p.student_id = u.id AND p.assignment_id = ?
            LEFT JOIN regular_work r ON r.student_id = u.id AND r.assignment_id = ?
            WHERE e.class_id = ? ORDER BY u.id''',
-        (assignment_id, assignment_id, assignment_id, assignment_id, assignment['class_id']),
+        (assignment_id,) * 8 + (assignment['class_id'],),
     ))
 
 
@@ -487,7 +497,18 @@ def list_sessions(assignment_id):
 @authenticated('student')
 def start_session(assignment_id):
     assignment = visible_assignment(assignment_id)
-    basis = teaching_basis(json_body(allow_empty=True))
+    body = json_body(allow_empty=True)
+    from pretests import profile_basis_for
+    pretest_basis = profile_basis_for(assignment_id, g.user['id'])
+    if pretest_basis is not None:
+        # A completed cognitive pretest is authoritative for assignment tasks.
+        # Manual selection is still kept where no profile exists (and for free
+        # practice, which uses /practice/sessions).
+        basis = pretest_basis
+    elif 'basis' in body:
+        basis = teaching_basis(body)
+    else:
+        basis = 'normal'
     with write_transaction() as db:
         require_mode(assignment_id, g.user['id'], 'teaching')
         existing = db.execute(
@@ -808,7 +829,10 @@ def create_app(config=None):
     from board_storage import board_api, clean_orphans
     from board_vision import BoardVision, vision_api
     from dictation import MacDictation, dictation_api
+    from analytics import analytics_api
+    from experiments import experiments_api
     from learning import learning_api
+    from pretests import pretests_api
     from speech import SpeechService, speech_api
 
     app.extensions['board_vision'] = BoardVision(app.config.get('BOARD_VISION_PROVIDER'))
@@ -819,6 +843,9 @@ def create_app(config=None):
 
     app.register_blueprint(api)
     app.register_blueprint(learning_api)
+    app.register_blueprint(pretests_api)
+    app.register_blueprint(analytics_api)
+    app.register_blueprint(experiments_api)
     app.register_blueprint(speech_api)
     app.register_blueprint(dictation_api)
     app.register_blueprint(vision_api)
